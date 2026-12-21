@@ -21,7 +21,8 @@ def test_tokens_route_read_and_write(ctx):
         assert _rpc(client, "tools/list", "r" * 32, host="evil.example:8750").status_code == 421   # DNS rebinding
         read = {t["name"] for t in _rpc(client, "tools/list", "r" * 32).json()["result"]["tools"]}
         write = {t["name"] for t in _rpc(client, "tools/list", "w" * 32).json()["result"]["tools"]}
-        assert read == {"list_notes", "search_notes", "read_note", "get_person_dossier", "get_upcoming_dates"}
+        assert read == {"list_notes", "search_notes", "read_note", "get_person_dossier", "get_upcoming_dates",
+                        "get_process_gaps"}
         assert write == {"append_inbox", "create_meeting_note", "upsert_policy", "update_person_note"}
         tools = _rpc(client, "tools/list", "r" * 32).json()["result"]["tools"]
         assert all(t["annotations"]["readOnlyHint"] for t in tools)
