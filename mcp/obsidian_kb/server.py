@@ -96,6 +96,27 @@ def _guard(fn):
     return run
 
 
+def backup_status(backup_dir: Path | None, now: float | None = None) -> dict[str, Any]:
+    """Tình trạng sao lưu cho healthz (chỉ thời điểm / số giờ, không nội dung). Không cấu hình → configured=False."""
+    import json
+    import time
+    now = time.time() if now is None else now
+    if backup_dir is None:
+        return {"configured": False, "age_h": None, "remote": False, "remote_age_h": None}
+    newest = max((p.stat().st_mtime for p in backup_dir.glob("obsidian-kb-*.tar.age")), default=None) \
+        if backup_dir.is_dir() else None
+    out: dict[str, Any] = {"configured": True, "age_h": round((now - newest) / 3600, 1) if newest else None,
+                           "remote": False, "remote_age_h": None}
+    try:
+        st = json.loads((backup_dir / ".obsidian-kb-status.json").read_text(encoding="utf-8"))
+        out["remote"] = st.get("remote") is True
+        if out["remote"] and st.get("remote_ok_at"):
+            out["remote_age_h"] = round((now - datetime.fromisoformat(st["remote_ok_at"]).timestamp()) / 3600, 1)
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
+    return out
+
+
 READ_LIMIT = 30000   # read_note trả tối đa chừng này ký tự (đã che)
 
 
@@ -497,7 +518,9 @@ def create_app(ctx: Ctx):
             except AliasUnavailable:
                 return False
         table = await anyio.to_thread.run_sync(probe)   # table() có thể gọi comm-radar (tới 2 s): không chặn event loop
-        return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir()})
+        backup = await anyio.to_thread.run_sync(backup_status, ctx.settings.backup_dir)
+        return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir(),
+                             "backup": backup})
 
     @asynccontextmanager
     async def lifespan(_app):

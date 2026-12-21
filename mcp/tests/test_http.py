@@ -26,4 +26,5 @@ def test_tokens_route_read_and_write(ctx):
         tools = _rpc(client, "tools/list", "r" * 32).json()["result"]["tools"]
         assert all(t["annotations"]["readOnlyHint"] for t in tools)
         health = client.get("/healthz").json()
-        assert health == {"ok": True, "aliases": True, "vault": True}
+        assert health == {"ok": True, "aliases": True, "vault": True,
+                          "backup": {"configured": False, "age_h": None, "remote": False, "remote_age_h": None}}

@@ -223,3 +223,24 @@ def test_git_failure_after_write_still_ok(ctx):
     (ctx.vault.git_dir / "index.lock").write_text("")   # git kẹt
     rel, _ = ctx.vault.edit("03-Policies/G.md", lambda cur: "mới\n", create_only=True, message="t")
     assert (ctx.vault.root / "03-Policies/G.md").read_text() == "mới\n"
+
+
+def test_backup_status(tmp_path):
+    import json
+    import time
+
+    from obsidian_kb.server import backup_status
+    assert backup_status(None)["configured"] is False
+    bk = tmp_path / "bk"
+    assert backup_status(bk) == {"configured": True, "age_h": None, "remote": False, "remote_age_h": None}
+    bk.mkdir()
+    f = bk / "obsidian-kb-20261221-024000.tar.age"
+    f.write_bytes(b"x")
+    now = time.time()
+    os.utime(f, (now - 7200, now - 7200))
+    (bk / ".obsidian-kb-status.json").write_text(json.dumps(
+        {"local_ok_at": "2026-12-21T02:40:00+07:00", "remote": True, "remote_ok_at": "2026-12-21T02:40:05+07:00"}))
+    st = backup_status(bk, now)
+    assert st["age_h"] == 2.0 and st["remote"] is True and st["remote_age_h"] is not None
+    (bk / ".obsidian-kb-status.json").write_text("{hỏng")
+    assert backup_status(bk, now)["remote"] is False

@@ -49,7 +49,17 @@ if command -v age >/dev/null; then
   listing="$(age -d -i "$tmp/key.txt" "$tmp/bk"/*.tar.age | tar -t)"
   grep -q "^obsidian-kb/00-Inbox/2026-12-21.md" <<<"$listing" || fail "bản sao lưu thiếu file"
   grep -q "vault.git/HEAD" <<<"$listing" || fail "bản sao lưu thiếu lịch sử git"
+  [ -f "$tmp/bk/.obsidian-kb-status.json" ] || fail "thiếu file trạng thái sao lưu"
   ok "backup: mã hoá age, giải được, giữ đúng số bản"
+  if BACKUP_DIR="$KB_DATA_DIR/bk" BACKUP_AGE_RECIPIENT="$(age-keygen -y "$tmp/key.txt")" "$here/backup.sh" >/dev/null 2>&1; then
+    fail "cho đặt BACKUP_DIR trong thư mục dữ liệu"
+  fi
+  "$here/restore.sh" "$(ls "$tmp/bk"/*.tar.age)" "$tmp/key.txt" "$tmp/rs" >/dev/null
+  cmp -s "$tmp/rs/obsidian-kb/00-Inbox/2026-12-21.md" "$v/00-Inbox/2026-12-21.md" || fail "khôi phục sai nội dung"
+  if "$here/restore.sh" "$(ls "$tmp/bk"/*.tar.age)" "$tmp/key.txt" "$tmp/rs" >/dev/null 2>&1; then
+    fail "restore ghi đè thư mục đã có dữ liệu"
+  fi
+  ok "backup: chặn BACKUP_DIR trong thư mục dữ liệu; restore ra thư mục mới, không ghi đè"
 fi
 # .env thật chỉ có vài biến: biến thiếu dùng mặc định, không làm chết script (grep + pipefail); ~/ được bung
 printf 'BACKUP_KEEP=3\r\nWEBDAV_USER="chu"\n' > "$tmp/one.env"

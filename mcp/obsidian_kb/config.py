@@ -50,6 +50,7 @@ class Settings:
     aliases_token: str
     aliases_ttl_s: float
     tz: ZoneInfo
+    backup_dir: Path | None = None
 
 
 def load(environ: dict[str, str] | None = None, env_file: Path | None = None) -> Settings:
@@ -93,4 +94,5 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
         aliases_token=aliases_token,
         aliases_ttl_s=max(float(get("COMM_RADAR_ALIASES_TTL_S", "60")), 5.0),
         tz=ZoneInfo(get("TZ_NAME", "Asia/Ho_Chi_Minh")),
+        backup_dir=Path(get("BACKUP_DIR")).expanduser() if get("BACKUP_DIR") else None,
     )

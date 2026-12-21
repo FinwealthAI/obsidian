@@ -38,9 +38,11 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `VAULT_DIR` / `VAULT_GIT_DIR` | `$DAV_ROOT/$VAULT_NAME` / `$KB_DATA_DIR/vault.git` | |
 | `WEBDAV_PORT` / `WEBDAV_USER` | `8751` / `owner` | cổng davguard (tailscale serve trỏ vào) |
 | `RCLONE_PORT` | `8752` | rclone WebDAV, chỉ davguard gọi |
-| `BACKUP_DIR` | (trống = tắt sao lưu) | nơi để `obsidian-kb-*.tar.age` |
+| `BACKUP_DIR` | (trống = tắt sao lưu) | nơi để `obsidian-kb-*.tar.age`: phải NGOÀI `KB_DATA_DIR`, nên ở ổ khác (vd `/mnt/nvme/backups/obsidian-kb`) |
 | `BACKUP_AGE_RECIPIENT` | | khoá CÔNG KHAI `age1…` |
 | `BACKUP_KEEP` | `14` | số bản giữ lại |
+| `BACKUP_RCLONE_REMOTE` | (trống) | chép thêm bản ĐÃ MÃ HOÁ ra ngoài máy, vd `gdrive:obsidian-kb-backup` (`rclone config` trước) |
+| `BACKUP_REMOTE_KEEP_DAYS` | `30` | số ngày giữ trên remote |
 | `MCP_READ_TOKEN` | (bắt buộc) | token đọc, ≥ 24 ký tự → central-brain `KB_MCP_TOKEN` |
 | `MCP_AUTH_TOKEN` | (trống = tắt ghi) | token ghi, khác token đọc → central-brain `KB_WRITE_MCP_TOKEN` |
 | `COMM_RADAR_ALIASES_TOKEN` | (bắt buộc) | = `ALIASES_READ_TOKEN` trong `.env` của comm-radar |
@@ -97,4 +99,27 @@ curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": 
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc
 xoá rồi cài lại vault từ máy chủ) để đồng bộ trơn lại. Thư mục bị xoá thẳng trên máy chủ: timer chụp tạo lại sau ≤ 5 phút.
+
+## Sao lưu và khôi phục
+
+Ba lớp, từ gần đến xa:
+
+1. **Lịch sử git** (`vault.git`, chụp 5 phút + mỗi lần MCP ghi): lấy lại bản cũ của một ghi chú bị sửa / xoá nhầm.
+2. **Bản mã hoá age mỗi đêm 02:40** vào `BACKUP_DIR` (ổ khác): mất cả `~/obsidian-kb-data` vẫn còn.
+3. **Bản mã hoá ngoài máy** (`BACKUP_RCLONE_REMOTE`): hỏng / mất máy vẫn còn. File đã mã hoá trước khi rời máy.
+
+Khoá bí mật age (`age-keygen -o …`) KHÔNG để trên máy này: cất vào trình quản lý mật khẩu / giấy; `.env` chỉ giữ khoá
+công khai. Mất khoá bí mật = không mở được bản sao lưu nào.
+
+Báo cáo 21:00 của central-brain nhắc khi sao lưu chưa bật, bản gần nhất cũ hơn 30 giờ, hoặc chép ra ngoài máy lỗi
+(hỏi `GET /healthz` của MCP, chỉ có thời điểm).
+
+Khôi phục (ra thư mục mới, không ghi đè; script in lệnh đổi chỗ để tự chạy sau khi xem lại):
+
+```bash
+deploy/restore.sh /mnt/nvme/backups/obsidian-kb/obsidian-kb-<thời điểm>.tar.age /đường/dẫn/khoá-bí-mật.txt
+```
+
+Bản trên iPhone: trong Remotely Save giữ "Abort sync if modification above percentage" ở mức ≤ 50 — máy chủ lỡ mất
+dữ liệu thì lần đồng bộ đó dừng lại thay vì xoá theo trên iPhone.
 
