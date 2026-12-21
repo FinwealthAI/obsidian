@@ -1,0 +1,116 @@
+from __future__ import annotations
+
+import os
+import subprocess
+import unicodedata
+
+import pytest
+
+from obsidian_kb.aliases import AliasTable, AliasUnavailable, SharedAliases
+from obsidian_kb.index import fold
+from obsidian_kb.masking import Masker
+from obsidian_kb.vault import Conflict, VaultError
+from tests.conftest import KEY_HUNG, KEY_OLD, TABLE
+
+
+@pytest.fixture
+def m():
+    return Masker(AliasTable.parse(TABLE))
+
+
+def test_mask_names_keys_links_contacts(m):
+    text = (f"Họp với Trần Văn Hùng ([[{KEY_HUNG}|anh Hùng Mẫu]]), mã {KEY_OLD}, mã lạ ng-abcdefabcdef. "
+            "Gọi 0912.345.678 hoặc 0987654321, mail hung.mau@example.com, x@y.vn. "
+            "CCCD 012345678901, STK: 1903 4567 8901, ngày sinh 12/05/1990. Giá 12.000.000.000 đồng. Ông Bảy lạ.")
+    out = m.mask(text)
+    assert "Hùng" not in out and "ng-" not in out and "Trần" not in out
+    assert out.count("NG-HUNGA") == 5            # tên, nhãn link, mã cũ đã gộp, SĐT trong bảng, email trong bảng
+    assert "[mã người]" in out and "[SĐT]" in out and "[EMAIL]" in out
+    assert "[SỐ GIẤY TỜ]" in out and "[SỐ TÀI KHOẢN]" in out and "[NGÀY SINH]" in out and "1990" not in out
+    assert "12.000.000.000" in out              # số tiền không thành SĐT
+    assert "Ông Bảy lạ" in out                  # tên ngoài bảng đi nguyên văn (quyết định của chủ)
+
+
+def test_mask_nfd_input(m):
+    assert m.mask(unicodedata.normalize("NFD", "gặp Nguyễn Thị Lan")) == "gặp NG-LANBB"
+
+
+def test_unmask_aliases_previous_and_links(m):
+    assert m.unmask("NG-HUNGA và KH-H, ng-hunga, NG-LANBB") == "anh Hùng Mẫu và anh Hùng Mẫu, anh Hùng Mẫu, chị Lan"
+    links = {KEY_HUNG: KEY_HUNG}
+    assert m.unmask("gặp NG-HUNGA", links.get) == f"gặp [[{KEY_HUNG}|anh Hùng Mẫu]]"
+    assert m.mask(m.unmask("gặp NG-HUNGA", links.get)) == "gặp NG-HUNGA"   # đi một vòng giữ nguyên
+
+
+def test_fold_keeps_length():
+    s = "Đặng Thị Ánh Tuyết — quy trình"
+    assert len(fold(s)) == len(s) and fold(s).startswith("dang thi anh tuyet")
+
+
+def test_shared_aliases_fail_closed_then_cache(tmp_path):
+    cache = tmp_path / "c.json"
+
+    def down(*_a, **_k):
+        raise OSError("tắt")
+
+    sa = SharedAliases("http://x", "t" * 32, cache, opener=down)
+    with pytest.raises(AliasUnavailable):
+        sa.table()                               # chưa từng có bảng, không bản sao → chặn
+    cache.write_text('{"entries": [{"key": "ng-a1b2c3d4e5f6", "alias": "NG-A", "names": ["Tên Giả"]}]}')
+    sa2 = SharedAliases("http://x", "t" * 32, cache, opener=down)
+    assert sa2.table().entries[0].alias == "NG-A"
+
+
+def test_shared_aliases_writes_cache_600(tmp_path):
+    import io
+    import json
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    cache = tmp_path / "c.json"
+    sa = SharedAliases("http://x", "t" * 32, cache, opener=lambda *a, **k: Resp(json.dumps(TABLE).encode()))
+    assert len(sa.table().entries) == 2
+    assert oct(cache.stat().st_mode & 0o777) == "0o600"
+
+
+@pytest.mark.parametrize("bad", ["../x.md", "/etc/passwd", ".obsidian/app.json", "02-Meetings/.x.md",
+                                 "02-Meetings/a.txt", "khac/a.md", "02-Meetings/../../a.md", "02-Meetings\\a.md", ""])
+def test_vault_rejects_bad_paths(ctx, bad):
+    with pytest.raises(VaultError):
+        ctx.vault.path(bad)
+
+
+def test_vault_rejects_symlink(ctx, tmp_path):
+    outside = tmp_path / "ngoai"
+    outside.mkdir()
+    (outside / "bi-mat.md").write_text("bí mật")
+    os.symlink(outside, ctx.vault.root / "02-Meetings" / "lien-ket")
+    with pytest.raises(VaultError):
+        ctx.vault.read("02-Meetings/lien-ket/bi-mat.md")
+    assert all("lien-ket" not in rel for rel, _ in ctx.vault.iter_notes())
+
+
+def test_vault_edit_version_conflict_and_git(ctx):
+    rel, v1 = ctx.vault.edit("03-Policies/A.md", lambda cur: "một\n", create_only=True, message="t")
+    with pytest.raises(Conflict):
+        ctx.vault.edit("03-Policies/A.md", lambda cur: "x", create_only=True)
+    (ctx.vault.root / "03-Policies/A.md").write_text("chủ sửa trên iPhone\n")       # đổi sau lần đọc
+    with pytest.raises(Conflict):
+        ctx.vault.edit("03-Policies/A.md", lambda cur: "đè", expect_version=v1, require_version=True)
+    assert (ctx.vault.root / "03-Policies/A.md").read_text() == "chủ sửa trên iPhone\n"
+    log = subprocess.run(["git", "--git-dir", str(ctx.vault.git_dir), "log", "--oneline"], capture_output=True,
+                         text=True).stdout
+    assert log.count("\n") == 1                  # một commit cho lần ghi qua MCP
+    assert not [p for p in (ctx.vault.root / "03-Policies").iterdir() if p.name.endswith(".tmp")]
+
+
+def test_vault_nfd_filename_from_iphone(ctx):
+    nfd = unicodedata.normalize("NFD", "Quy trình hoàn ứng.md")
+    (ctx.vault.root / "03-Policies" / nfd).write_text("# Q\n")
+    text, _ = ctx.vault.read("03-Policies/Quy trình hoàn ứng.md")
+    assert text == "# Q\n"

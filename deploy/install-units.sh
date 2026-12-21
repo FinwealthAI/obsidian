@@ -18,6 +18,12 @@ echo "đã chép unit vào $dest"
 [ "${1-}" = "--no-start" ] && exit 0
 
 systemctl --user enable --now obsidian-kb-webdav.service obsidian-kb-snapshot.timer
+if [ -n "$(env_get MCP_READ_TOKEN)" ] && [ -n "$(env_get COMM_RADAR_ALIASES_TOKEN)" ]; then
+  systemctl --user enable --now obsidian-kb-mcp.service
+  systemctl --user restart obsidian-kb-mcp.service
+else
+  echo "chưa bật MCP: đặt MCP_READ_TOKEN, MCP_AUTH_TOKEN, COMM_RADAR_ALIASES_TOKEN trong .env rồi chạy lại"
+fi
 if [ -n "$(env_get BACKUP_DIR)" ] && [ -n "$(env_get BACKUP_AGE_RECIPIENT)" ]; then
   systemctl --user enable --now obsidian-kb-backup.timer
 else

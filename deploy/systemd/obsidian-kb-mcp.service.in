@@ -1,0 +1,16 @@
+[Unit]
+Description=obsidian-kb: MCP (127.0.0.1:8750, che tên theo bảng bí danh comm-radar)
+After=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@/mcp
+ExecStart=@ROOT@/mcp/.venv/bin/python -I -m obsidian_kb.server
+Environment=KB_ENV_FILE=@ROOT@/.env
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

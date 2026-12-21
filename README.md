@@ -1,7 +1,7 @@
 # obsidian-kb — kho tri thức Markdown (dự án thứ 5)
 
 Biên bản họp, quy trình / chính sách nội bộ, hồ sơ dài về người quan trọng. Chủ đọc và sửa bằng Obsidian trên iPhone;
-central-brain tra cứu và đề xuất ghi qua MCP (Bước 2–3, chưa có).
+central-brain tra cứu và đề xuất ghi qua MCP `127.0.0.1:8750/mcp` (thư mục `mcp/`).
 
 | Thư mục vault | Nội dung |
 |---|---|
@@ -39,6 +39,13 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `BACKUP_DIR` | (trống = tắt sao lưu) | nơi để `obsidian-kb-*.tar.age` |
 | `BACKUP_AGE_RECIPIENT` | | khoá CÔNG KHAI `age1…` |
 | `BACKUP_KEEP` | `14` | số bản giữ lại |
+| `MCP_READ_TOKEN` | (bắt buộc) | token đọc, ≥ 24 ký tự → central-brain `KB_MCP_TOKEN` |
+| `MCP_AUTH_TOKEN` | (trống = tắt ghi) | token ghi, khác token đọc → central-brain `KB_WRITE_MCP_TOKEN` |
+| `COMM_RADAR_ALIASES_TOKEN` | (bắt buộc) | = `ALIASES_READ_TOKEN` trong `.env` của comm-radar |
+| `COMM_RADAR_ALIASES_URL` | `http://127.0.0.1:8710/internal/aliases` | |
+| `MCP_PORT` / `MCP_ALLOWED_HOSTS` | `8750` / `127.0.0.1:8750,localhost:8750` | |
+
+Sinh token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` (mỗi token một giá trị).
 
 ## Cài
 
@@ -56,3 +63,24 @@ Server `https://<máy>.<tailnet>.ts.net:8751`, user / mật khẩu vừa đặt,
 **Password (mã hoá) để trống**, Sync config dir: tắt. Bấm Check rồi Sync.
 
 Kiểm script: `deploy/selftest.sh` (thư mục tạm, không đụng vault thật).
+
+## MCP (`mcp/`)
+
+| Token | Tool |
+|---|---|
+| `MCP_READ_TOKEN` | `search_notes` (FTS5, gõ không dấu được, bí danh → mọi cách gọi), `read_note` (kèm `version`), `list_notes`, `get_person_dossier` |
+| `MCP_AUTH_TOKEN` | `append_inbox` (chỉ thêm cuối), `create_meeting_note` (không đè), `upsert_policy` / `update_person_note` (sửa phải gửi đúng `version`) |
+
+- **Che tên khi đọc**: mã người `ng-…` → mã bí danh `NG-…` (central-brain không bao giờ thấy `ng-…`); tên, SĐT, email
+  trong bảng → bí danh; SĐT/email khác, số giấy tờ 12 số, số tài khoản và ngày sinh sau từ khoá → nhãn. Tên KHÔNG có
+  trong bảng đi nguyên văn (như quy tắc chung). Chưa từng tải được bảng bí danh (không có bản sao) → không trả nội dung.
+- **Ghi**: bí danh (cả bí danh cũ) → tên thường gọi; người có hồ sơ 01-People → `[[tên-file|Tên]]`. Gộp người ở
+  comm-radar (`moved`): mã cũ vẫn tìm ra hồ sơ. Mỗi lần ghi giữ `vault.lock`, ghi nguyên tử, commit đúng file đó.
+- **Đường dẫn**: chỉ `.md` trong 5 thư mục, không file/thư mục ẩn, không symlink; tên file NFD từ iPhone khớp NFC.
+
+```bash
+cd mcp && uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -e '.[dev]'
+.venv/bin/python -m pytest -q          # test trên thư mục tạm
+deploy/install-units.sh                # bật obsidian-kb-mcp khi .env có token
+curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": true}
+```

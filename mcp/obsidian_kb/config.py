@@ -1,0 +1,95 @@
+"""Cấu hình từ biến môi trường và `.env` của repo (phân tích KEY=VALUE, không chạy lệnh). Biến môi trường thắng `.env`."""
+
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+ROOT = Path(__file__).resolve().parents[2]  # obsidian-kb/
+MIN_TOKEN = 24
+
+
+class ConfigError(ValueError):
+    pass
+
+
+def read_env_file(path: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    try:
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        value = value.strip()
+        if len(value) >= 2 and value[0] == value[-1] and value[0] in "\"'":
+            value = value[1:-1]
+        out[key.strip()] = value
+    return out
+
+
+@dataclass(frozen=True)
+class Settings:
+    data_dir: Path
+    vault_dir: Path
+    git_dir: Path
+    lock_file: Path
+    index_db: Path
+    aliases_cache: Path
+    host: str
+    port: int
+    allowed_hosts: tuple[str, ...]
+    read_token: str
+    write_token: str
+    aliases_url: str
+    aliases_token: str
+    aliases_ttl_s: float
+    tz: ZoneInfo
+
+
+def load(environ: dict[str, str] | None = None, env_file: Path | None = None) -> Settings:
+    file_env = read_env_file(env_file or Path(os.environ.get("KB_ENV_FILE") or ROOT / ".env"))
+    live = os.environ if environ is None else environ
+
+    def get(key: str, default: str = "") -> str:
+        v = live.get(key)
+        return (v if v not in (None, "") else file_env.get(key, default)) or default
+
+    data = Path(get("KB_DATA_DIR", str(Path.home() / "obsidian-kb-data"))).expanduser()
+    port = int(get("MCP_PORT", "8750"))
+    host = get("MCP_HOST", "127.0.0.1")
+    hosts = tuple(h.strip() for h in get("MCP_ALLOWED_HOSTS", f"127.0.0.1:{port},localhost:{port}").split(",")
+                  if h.strip())
+    read_token, write_token = get("MCP_READ_TOKEN"), get("MCP_AUTH_TOKEN")
+    if len(read_token) < MIN_TOKEN:
+        raise ConfigError(f"MCP_READ_TOKEN phải ≥ {MIN_TOKEN} ký tự")
+    if write_token and (len(write_token) < MIN_TOKEN or write_token == read_token):
+        raise ConfigError(f"MCP_AUTH_TOKEN phải ≥ {MIN_TOKEN} ký tự và khác MCP_READ_TOKEN (trống = tắt ghi)")
+    url = get("COMM_RADAR_ALIASES_URL", "http://127.0.0.1:8710/internal/aliases")
+    if not url.startswith(("http://", "https://")):
+        raise ConfigError("COMM_RADAR_ALIASES_URL phải là http:// hoặc https://")
+    aliases_token = get("COMM_RADAR_ALIASES_TOKEN")
+    if len(aliases_token) < MIN_TOKEN:
+        raise ConfigError("COMM_RADAR_ALIASES_TOKEN (= ALIASES_READ_TOKEN của comm-radar) phải ≥ 24 ký tự")
+    return Settings(
+        data_dir=data,
+        vault_dir=Path(get("VAULT_DIR", str(data / "vault"))).expanduser(),
+        git_dir=Path(get("VAULT_GIT_DIR", str(data / "vault.git"))).expanduser(),
+        lock_file=data / "vault.lock",
+        index_db=data / "index.sqlite",
+        aliases_cache=data / "shared-aliases.json",
+        host=host,
+        port=port,
+        allowed_hosts=hosts,
+        read_token=read_token,
+        write_token=write_token,
+        aliases_url=url,
+        aliases_token=aliases_token,
+        aliases_ttl_s=max(float(get("COMM_RADAR_ALIASES_TTL_S", "60")), 5.0),
+        tz=ZoneInfo(get("TZ_NAME", "Asia/Ho_Chi_Minh")),
+    )
