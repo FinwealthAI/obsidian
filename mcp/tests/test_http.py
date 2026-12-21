@@ -29,3 +29,11 @@ def test_tokens_route_read_and_write(ctx):
         assert health == {"ok": True, "aliases": True, "vault": True,
                           "backup": {"configured": False, "age_h": None, "remote": False, "remote_age_h": None},
                           "people": {"enabled": False, "unlinked": None}}
+
+
+def test_host_allowed_matches_mcp_rules():
+    from obsidian_kb.server import host_allowed
+    hosts = ("127.0.0.1:8750", "localhost:*")
+    assert host_allowed("127.0.0.1:8750", hosts) and host_allowed("LOCALHOST:1234", hosts)
+    assert not host_allowed("127.0.0.1:9999", hosts) and not host_allowed("localhost", hosts)
+    assert not host_allowed("evil.localhost:80", hosts) and not host_allowed("", hosts)

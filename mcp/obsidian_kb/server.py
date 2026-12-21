@@ -324,6 +324,16 @@ def build_read(ctx: Ctx) -> MCPServer:
     return mcp
 
 
+def host_allowed(host: str, allowed: tuple[str, ...] | list[str]) -> bool:
+    """Như chống DNS rebinding của /mcp: so không phân biệt hoa thường, mục 'host:*' nhận mọi cổng."""
+    host = host.strip().lower()
+    for a in allowed:
+        a = a.strip().lower()
+        if host == a or (a.endswith(":*") and host.rsplit(":", 1)[0] == a[:-2] and ":" in host):
+            return True
+    return False
+
+
 def build_write(ctx: Ctx) -> MCPServer:
     mcp = MCPServer(name="obsidian-kb-write", title="Ghi kho ghi chú Obsidian", instructions=WRITE_INSTRUCTIONS,
                     version="0.1.0")
@@ -572,7 +582,7 @@ def create_app(ctx: Ctx):
         """API nội bộ cho comm-radar: Bearer KB_INTERNAL_TOKEN (trống = tắt), Host trong MCP_ALLOWED_HOSTS."""
         if not s.internal_token or ctx.store is None:
             return JSONResponse({"error": "tắt"}, status_code=404)
-        if request.headers.get("host", "") not in s.allowed_hosts:
+        if not host_allowed(request.headers.get("host", ""), s.allowed_hosts):
             return JSONResponse({"error": "host"}, status_code=421)
         if not _bearer_ok(request.headers.get("authorization", ""), s.internal_token):
             return JSONResponse({"error": "unauthorized"}, status_code=401)
