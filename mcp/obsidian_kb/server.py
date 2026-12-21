@@ -32,6 +32,8 @@ from .config import Settings
 from .dates import upcoming
 from .index import Index, window
 from .masking import Masker
+from .people import append_line, edit_section
+from .suggest import Invalid, Reviewer, SuggestionStore, accept, followed_keys
 from .vault import Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
 
 log = logging.getLogger("obsidian_kb")
@@ -74,9 +76,10 @@ Lỗi "đã đổi từ lần đọc trước": chủ vừa sửa trên iPhone �
 
 class Ctx:
     def __init__(self, settings: Settings, vault: Vault, index: Index, aliases: SharedAliases,
-                 linker: AutoLinker | None = None):
+                 linker: AutoLinker | None = None, store: SuggestionStore | None = None,
+                 reviewer: Reviewer | None = None):
         self.settings, self.vault, self.index, self.aliases = settings, vault, index, aliases
-        self.linker = linker
+        self.linker, self.store, self.reviewer = linker, store, reviewer
 
     def masker(self) -> Masker:
         return Masker(self.aliases.table())
@@ -496,20 +499,11 @@ def build_write(ctx: Ctx) -> MCPServer:
                 if e.label not in aliases:
                     aliases.append(e.label)
                 fm["aliases"] = aliases
-            head = f"## {section}"
-            found = re.search(rf"^{re.escape(head)}[ \t]*$", body, re.M)     # đúng dòng tiêu đề, không "### …", "… thêm"
-            if not found:
-                body = body.rstrip() + f"\n\n{head}\n\n"
-                found = re.search(rf"^{re.escape(head)}[ \t]*$", body, re.M)
-            before, after = body[:found.start()], body[found.end():]
-            nxt = re.search(r"^## ", after, re.M)
-            sect, rest = (after[:nxt.start()], after[nxt.start():]) if nxt else (after, "")
             if mode == "replace":
-                sect = f"\n\n{piece}\n\n"
+                body = edit_section(body, section, lambda _old: f"\n\n{piece}\n\n")
             else:
-                sect = sect.rstrip() + f"\n- {today}: " + piece.replace("\n", "\n  ") + "\n\n"
-                sect = "\n" + sect.lstrip("\n") if not sect.startswith("\n") else sect
-            return join_frontmatter(fm, before + head + sect + rest)
+                body = edit_section(body, section, lambda old: append_line(old, f"{today}: {piece}"))
+            return join_frontmatter(fm, body)
 
         rel, ver = ctx.vault.edit(rel, change, expect_version=version, require_version=(mode == "replace"),
                                   create_only=not rows, message="mcp: update_person_note")
@@ -567,24 +561,72 @@ def create_app(ctx: Ctx):
         last = ctx.linker.last if ctx.linker else None
         people = {"enabled": ctx.linker is not None,
                   "unlinked": None if last is None else len(last.unresolved)}    # chỉ số đếm, không tên
+        if ctx.store is not None:
+            people["suggestions"] = await anyio.to_thread.run_sync(ctx.store.counts)
         return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir(),
                              "backup": backup, "people": people})
 
-    async def autolink_loop() -> None:
+    def internal_ok(request) -> JSONResponse | None:
+        """API nội bộ cho comm-radar: Bearer KB_INTERNAL_TOKEN (trống = tắt), Host trong MCP_ALLOWED_HOSTS."""
+        if not s.internal_token or ctx.store is None:
+            return JSONResponse({"error": "tắt"}, status_code=404)
+        if request.headers.get("host", "") not in s.allowed_hosts:
+            return JSONResponse({"error": "host"}, status_code=421)
+        if not _bearer_ok(request.headers.get("authorization", ""), s.internal_token):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return None
+
+    async def people_keys(request):
+        if (bad := internal_ok(request)) is not None:
+            return bad
+
+        def keys() -> list[str]:
+            table = ctx.aliases.table()
+            ctx.index.refresh()
+            return sorted(followed_keys(ctx.index, table))
+        try:
+            return JSONResponse({"people": await anyio.to_thread.run_sync(keys)})
+        except AliasUnavailable:
+            return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
+
+    async def person_suggestions(request):
+        if (bad := internal_ok(request)) is not None:
+            return bad
+        raw = await request.body()
+        if len(raw) > 64 * 1024:
+            return JSONResponse({"error": "quá lớn"}, status_code=413)
+        try:
+            items = json.loads(raw.decode("utf-8")).get("items")
+        except (ValueError, AttributeError):
+            return JSONResponse({"error": "JSON sai"}, status_code=400)
+        try:
+            out = await anyio.to_thread.run_sync(lambda: accept(ctx.store, ctx.index, ctx.aliases.table(), items))
+        except Invalid as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except AliasUnavailable:
+            return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
+        log.info("gợi ý hồ sơ nhận: %d mục (%d mới)", len(out), out.count("new"))
+        return JSONResponse({"results": out})
+
+    async def background_loop() -> None:
         await anyio.sleep(20)                       # để MCP lên trước
         while True:
-            await anyio.to_thread.run_sync(ctx.linker.tick)
-            await anyio.sleep(s.autolink_interval_s)
+            for job in (ctx.linker, ctx.reviewer):
+                if job is not None:
+                    await anyio.to_thread.run_sync(job.tick)
+            await anyio.sleep(s.autolink_interval_s or 300)
 
     @asynccontextmanager
     async def lifespan(_app):
         async with read_mcp.session_manager.run(), write_mcp.session_manager.run(), anyio.create_task_group() as tg:
-            if ctx.linker is not None:
-                tg.start_soon(autolink_loop)
+            if ctx.linker is not None or ctx.reviewer is not None:
+                tg.start_soon(background_loop)
             yield
             tg.cancel_scope.cancel()
 
-    main = Starlette(routes=[Route("/healthz", healthz)], lifespan=lifespan)
+    main = Starlette(routes=[Route("/healthz", healthz), Route("/internal/people", people_keys, methods=["GET"]),
+                             Route("/internal/person-suggestions", person_suggestions, methods=["POST"])],
+                     lifespan=lifespan)
 
     async def app(scope, receive, send):
         path = scope.get("path", "") if scope["type"] == "http" else ""
@@ -605,7 +647,9 @@ def make_ctx(settings: Settings) -> Ctx:
         linker = AutoLinker(vault, index, aliases.table, NameMatcher(match_url(settings.aliases_url),
                                                                      settings.aliases_token),
                             quiet_s=settings.autolink_quiet_s)
-    return Ctx(settings, vault, index, aliases, linker)
+    store = SuggestionStore(settings.data_dir / "suggestions.sqlite")
+    reviewer = Reviewer(vault, index, store, aliases.table, quiet_s=settings.autolink_quiet_s)
+    return Ctx(settings, vault, index, aliases, linker, store, reviewer)
 
 
 def main() -> None:

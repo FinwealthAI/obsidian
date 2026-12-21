@@ -48,6 +48,7 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `COMM_RADAR_ALIASES_TOKEN` | (bắt buộc) | = `ALIASES_READ_TOKEN` trong `.env` của comm-radar |
 | `COMM_RADAR_ALIASES_URL` | `http://127.0.0.1:8710/internal/aliases` | |
 | `MCP_PORT` / `MCP_ALLOWED_HOSTS` | `8750` / `127.0.0.1:8750,localhost:8750` | |
+| `KB_INTERNAL_TOKEN` | (trống = tắt) | API nội bộ cho comm-radar đẩy gợi ý hồ sơ (≥ 24 ký tự, khác hai token MCP) → comm-radar `KB_SUGGEST_TOKEN` |
 | `AUTOLINK_INTERVAL_S` / `AUTOLINK_QUIET_S` | `300` / `1800` | tự gắn mã người: mỗi 5 phút, chỉ hồ sơ chủ đã ngừng sửa 30 phút (`0` = tắt) |
 
 Sinh token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` (mỗi token một giá trị).
@@ -100,6 +101,21 @@ comm-radar không lưu thông tin cá nhân người (ngày sinh, sở thích, g
 `"20/10: ngày cưới"`); các mục Thông tin cá nhân, Phong cách làm việc, Điểm mạnh / điểm yếu, Lịch sử hợp tác, Hoạt động,
 Chiến lược quan hệ, Ghi chú. `get_upcoming_dates` đọc các ngày này cho bản tin sáng (che tên, không năm, không tuổi).
 Hồ sơ do agent tạo (`update_person_note`) đặt tên theo tên thường gọi; trùng tên hồ sơ người khác → thêm bí danh.
+
+### Gợi ý hồ sơ từ comm-radar (duyệt trong Obsidian)
+
+LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
+
+- `GET /internal/people` → `{"people": [mã người có hồ sơ]}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ.
+- `POST /internal/person-suggestions` `{"items": [{person_key, kind, value, date}]}` (≤ 50) → `{"results": [new | seen |
+  rejected | not_followed | invalid | full]}`. kind: birthday, anniversary, interest, family, work, preference, note,
+  style; value một dòng ≤ 200 ký tự, không chuỗi phá Markdown (`[[`, `---`, `- [`…); date `YYYY-MM-DD` / `MM-DD`.
+  Không gửi nguyên tin hay trích dẫn. Bearer `KB_INTERNAL_TOKEN`, Host trong `MCP_ALLOWED_HOSTS`. Chỉ ghi SQLite
+  `KB_DATA_DIR/suggestions.sqlite` (không giữ khoá vault); tối đa 20 gợi ý chờ / người, 300 tổng; gợi ý chủ đã bỏ không
+  hiện lại.
+- Chủ duyệt ở `01-People/_Gợi ý hồ sơ.md`: `[x]` nhận, `[-]` bỏ; xoá dòng không tính là bỏ. Đã nhận → ghi vào hồ sơ
+  (Thông tin cá nhân / Phong cách làm việc / `birthday` / `anniversaries`) khi hồ sơ đứng yên 30 phút. File duyệt chỉ
+  viết lại khi đứng yên 5 phút và không đổi kể từ lúc máy đọc tick. `/healthz` → `people.suggestions` (số đếm).
 
 ## Tự gắn mã người (không phải gõ `ng-…`)
 

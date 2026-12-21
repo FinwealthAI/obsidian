@@ -51,6 +51,7 @@ class Settings:
     aliases_ttl_s: float
     tz: ZoneInfo
     backup_dir: Path | None = None
+    internal_token: str = ""              # comm-radar đẩy gợi ý hồ sơ (trống = tắt API nội bộ)
     autolink_interval_s: float = 300.0   # 0 = tắt tự gắn mã người
     autolink_quiet_s: float = 1800.0
 
@@ -81,6 +82,9 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
     url = get("COMM_RADAR_ALIASES_URL", "http://127.0.0.1:8710/internal/aliases")
     if not url.startswith(("http://", "https://")):
         raise ConfigError("COMM_RADAR_ALIASES_URL phải là http:// hoặc https://")
+    internal_token = get("KB_INTERNAL_TOKEN")
+    if internal_token and (len(internal_token) < MIN_TOKEN or internal_token in (read_token, write_token)):
+        raise ConfigError(f"KB_INTERNAL_TOKEN phải ≥ {MIN_TOKEN} ký tự và khác hai token MCP (trống = tắt)")
     aliases_token = get("COMM_RADAR_ALIASES_TOKEN")
     if len(aliases_token) < MIN_TOKEN:
         raise ConfigError("COMM_RADAR_ALIASES_TOKEN (= ALIASES_READ_TOKEN của comm-radar) phải ≥ 24 ký tự")
@@ -102,6 +106,7 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
         aliases_ttl_s=max(float(get("COMM_RADAR_ALIASES_TTL_S", "60")), 5.0),
         tz=ZoneInfo(get("TZ_NAME", "Asia/Ho_Chi_Minh")),
         backup_dir=Path(get("BACKUP_DIR")).expanduser() if get("BACKUP_DIR") else None,
+        internal_token=internal_token,
         autolink_interval_s=_interval(float(get("AUTOLINK_INTERVAL_S", "300"))),
         autolink_quiet_s=max(float(get("AUTOLINK_QUIET_S", "1800")), 60.0),
     )

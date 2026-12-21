@@ -221,15 +221,34 @@ class Vault:
             self._commit(rel, message or f"mcp: {rel}")
             return rel, version_of(out)
 
-    def write_machine(self, rel: str, text: str, *, message: str) -> bool:
-        """Viết lại một file vùng máy quản lý (chỉ khi nội dung đổi). Trả True nếu đã ghi."""
+    def machine_path(self, rel: str) -> Path:
+        return self._locate(self.check(rel, writable=True, machine=True))
+
+    def read_machine(self, rel: str) -> tuple[str | None, bytes | None]:
+        """Đọc file vùng máy quản lý (chủ có thể đã tick trên iPhone). Chưa có → (None, None)."""
+        p = self.machine_path(rel)
+        if not p.is_file():
+            return None, None
+        data = p.read_bytes()
+        if len(data) > MAX_FILE:
+            raise VaultError("ghi chú quá lớn")
+        return data.decode("utf-8", errors="replace"), data
+
+    def write_machine(self, rel: str, text: str, *, message: str, expect: Any = ...) -> bool:
+        """Viết lại một file vùng máy quản lý (chỉ khi nội dung đổi). Trả True nếu đã ghi.
+
+        expect: nội dung (bytes) máy đã đọc trước đó, None = lúc đọc chưa có file; file đã khác (chủ vừa đồng bộ lên
+        trong lúc máy xử lý) → không ghi, lượt sau làm lại. Bỏ trống = không kiểm."""
         rel = self.check(rel, writable=True, machine=True)
         data = text.encode("utf-8")
         if len(data) > MAX_FILE:
             raise VaultError("ghi chú quá lớn")
         with self.locked():
             p = self._locate(rel)
-            if p.is_file() and p.read_bytes() == data:
+            now = p.read_bytes() if p.is_file() else None
+            if expect is not ... and now != expect:
+                return False
+            if now == data:
                 return False
             self._write_atomic(p, data, create=not p.exists())
             self._commit(rel, message)
