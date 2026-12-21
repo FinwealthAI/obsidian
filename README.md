@@ -76,7 +76,7 @@ Kiểm script: `deploy/selftest.sh` (thư mục tạm, không đụng vault th�
 
 | Token | Tool |
 |---|---|
-| `MCP_READ_TOKEN` | `search_notes` (FTS5, gõ không dấu được, bí danh → mọi cách gọi), `read_note` (kèm `version`), `list_notes`, `get_person_dossier` |
+| `MCP_READ_TOKEN` | `search_notes` (FTS5, gõ không dấu được, bí danh → mọi cách gọi), `read_note` (kèm `version`), `list_notes`, `get_person_dossier`, `get_upcoming_dates` (sinh nhật / kỷ niệm sắp tới, không năm / tuổi) |
 | `MCP_AUTH_TOKEN` | `append_inbox` (chỉ thêm cuối), `create_meeting_note` (không đè), `upsert_policy` / `update_person_note` (sửa phải gửi đúng `version`) |
 
 - **Che tên khi đọc**: mã người `ng-…` → mã bí danh `NG-…` (central-brain không bao giờ thấy `ng-…`); tên, SĐT, email
@@ -92,6 +92,14 @@ cd mcp && uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -e '.[dev]
 deploy/install-units.sh                # bật obsidian-kb-mcp khi .env có token
 curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": true, "backup": …, "people": …}
 ```
+
+## Hồ sơ người — nơi DUY NHẤT lưu thông tin cá nhân
+
+comm-radar không lưu thông tin cá nhân người (ngày sinh, sở thích, gia đình…); mọi thứ ở hồ sơ `01-People/<tên>.md`
+(mẫu `99-Templates/Người.md`): frontmatter `birthday: 12/05/1990` hoặc `12/05` (ngày/tháng), `anniversaries:` (mỗi dòng
+`"20/10: ngày cưới"`); các mục Thông tin cá nhân, Phong cách làm việc, Điểm mạnh / điểm yếu, Lịch sử hợp tác, Hoạt động,
+Chiến lược quan hệ, Ghi chú. `get_upcoming_dates` đọc các ngày này cho bản tin sáng (che tên, không năm, không tuổi).
+Hồ sơ do agent tạo (`update_person_note`) đặt tên theo tên thường gọi; trùng tên hồ sơ người khác → thêm bí danh.
 
 ## Tự gắn mã người (không phải gõ `ng-…`)
 

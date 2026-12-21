@@ -101,11 +101,11 @@ def test_upsert_policy_requires_version_and_keeps_history(ctx, write, read, note
 def test_update_person_note_create_append_replace(ctx, write, read):
     a = write("update_person_note", person="NG-LANBB", section="Lịch sử hợp tác", text="Ký hợp đồng thuê")
     assert a["ok"] and a["path"] == "01-People/NG-LANBB.md"
-    raw = (ctx.vault.root / "01-People/ng-0f0e0d0c0b0a.md").read_text()
+    raw = (ctx.vault.root / "01-People/chị Lan.md").read_text()
     assert "person_key: ng-0f0e0d0c0b0a" in raw and "# chị Lan" in raw and ": Ký hợp đồng thuê" in raw
     b = write("update_person_note", person="NG-LANBB", section="Lịch sử hợp tác", text="Gia hạn")
     assert b["ok"]
-    raw = (ctx.vault.root / "01-People/ng-0f0e0d0c0b0a.md").read_text()
+    raw = (ctx.vault.root / "01-People/chị Lan.md").read_text()
     sect = raw.split("## Lịch sử hợp tác")[1].split("## ")[0]
     assert "Ký hợp đồng thuê" in sect and "Gia hạn" in sect
     no_ver = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="x", mode="replace")
@@ -113,7 +113,7 @@ def test_update_person_note_create_append_replace(ctx, write, read):
     rep = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="Chỉ dòng này", mode="replace",
                 version=b["version"])
     assert rep["ok"]
-    raw = (ctx.vault.root / "01-People/ng-0f0e0d0c0b0a.md").read_text()
+    raw = (ctx.vault.root / "01-People/chị Lan.md").read_text()
     assert raw.split("## Ghi chú")[1].strip() == "Chỉ dòng này" and "Gia hạn" in raw
     assert write("update_person_note", person="Người Lạ", section="Ghi chú", text="x")["ok"] is False
 
@@ -184,3 +184,45 @@ def test_update_person_note_warns_on_duplicate_profiles(ctx, write, notes):
     _put(ctx, f"01-People/{KEY_HUNG}.md", f"---\nperson_key: {KEY_HUNG}\n---\n# anh Hùng Mẫu\n\n## Ghi chú\n\n")
     out = write("update_person_note", person="NG-HUNGA", section="Ghi chú", text="thêm")
     assert out["ok"] and "2 hồ sơ" in out["warning"] and "Hùng" not in out["warning"]
+
+
+def test_new_dossier_named_by_display_name_and_collisions(ctx, write):
+    from tests.conftest import KEY_LAN
+    # file cùng tên thuộc người khác → thêm bí danh vào tên file, KHÔNG ghi vào hồ sơ người khác
+    _put(ctx, "01-People/chị Lan.md", f"---\nperson_key: {KEY_HUNG}\n---\n# chị Lan khác\n")
+    out = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="x")
+    assert out["ok"] and (ctx.vault.root / "01-People/chị Lan NG-LANBB.md").exists()
+    assert "x" not in (ctx.vault.root / "01-People/chị Lan.md").read_text().split("---")[2]
+    assert f"person_key: {KEY_LAN}" in (ctx.vault.root / "01-People/chị Lan NG-LANBB.md").read_text()
+
+
+def test_new_dossier_waits_for_unlinked_owner_file(ctx, write):
+    _put(ctx, "01-People/chị Lan.md", "# chị Lan\n\nchủ đang viết\n")
+    out = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="x")
+    assert out["ok"] is False and "chưa gắn mã" in out["error"]
+    assert (ctx.vault.root / "01-People/chị Lan.md").read_text() == "# chị Lan\n\nchủ đang viết\n"
+
+
+def test_upcoming_dates_masked_no_year(ctx, read, monkeypatch):
+    from datetime import date
+    from tests.conftest import KEY_LAN
+    _put(ctx, "01-People/Hùng.md", f"---\nperson_key: {KEY_OLD}\nbirthday: 1980-12-25\n"
+         "anniversaries:\n  - '01/01: ngày cưới với Nguyễn Thị Lan'\n  - '15/06/2010: vào công ty'\n---\n# Hùng\n")
+    _put(ctx, "01-People/Lan.md", f"---\nperson_key: {KEY_LAN}\nbirthday: 22/12/1990\n---\n# Lan\n")
+    _put(ctx, "01-People/Lạ.md", "---\nperson_key: ng-111111111111\nbirthday: 23/12\n---\n# Lạ\n")
+    monkeypatch.setattr(type(ctx), "today", lambda self: date(2026, 12, 21))
+    out = read("get_upcoming_dates", days=14)
+    assert [(d["person"], d["kind"], d["day"], d["in_days"]) for d in out["dates"]] == [
+        ("NG-LANBB", "sinh nhật", "22/12", 1), ("NG-HUNGA", "sinh nhật", "25/12", 4),
+        ("NG-HUNGA", "kỷ niệm", "01/01", 11)]
+    assert "1980" not in str(out) and "1990" not in str(out) and "Lan" not in str(out).replace("NG-LANBB", "")
+    assert out["dates"][2]["note"] == "ngày cưới với NG-LANBB"
+    assert "1 hồ sơ" in out["skipped"]
+
+
+def test_month_day_parsing():
+    from datetime import date
+    from obsidian_kb.dates import days_until, month_day
+    assert month_day("12/05/1990") == (5, 12) and month_day("12/05") == (5, 12) and month_day(date(1990, 5, 12)) == (5, 12)
+    assert month_day("1990-05-12") == (5, 12) and month_day("31/02") is None and month_day("abc") is None
+    assert days_until((2, 29), date(2027, 2, 1)) == 27            # năm không nhuận → 28/02

@@ -184,6 +184,9 @@ class Index:
     def people_notes(self, key: str) -> list[sqlite3.Row]:
         return self._all("SELECT * FROM notes WHERE folder = '01-People' AND person_key = ? ORDER BY path", (key,))
 
+    def people_with_key(self) -> list[sqlite3.Row]:
+        return self._all("SELECT * FROM notes WHERE folder = '01-People' AND person_key != '' ORDER BY path")
+
     def person_stem(self, key: str) -> str | None:
         """Tên file (không .md) của hồ sơ người có person_key này — để viết wikilink."""
         rows = self.people_notes(key)
