@@ -16,7 +16,7 @@ Hồ sơ NGẮN (sở thích, ngày kỷ niệm, khẩu vị) và bảng bí dan
 ## Đồng bộ với iPhone
 
 ```
-Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve :8751 ──► rclone WebDAV 127.0.0.1:8751
+Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve :8751 ──► davguard 127.0.0.1:8751 ──► rclone WebDAV 127.0.0.1:8752
                                                                                    │
                                                               ~/obsidian-kb-data/dav/obsidian-kb/*.md  (file thật trên đĩa)
                                                               ~/obsidian-kb-data/vault.git   (lịch sử, NGOÀI vault)
@@ -36,7 +36,8 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `KB_DATA_DIR` | `~/obsidian-kb-data` | chứa vault, lịch sử git, mật khẩu WebDAV |
 | `DAV_ROOT` / `VAULT_NAME` | `$KB_DATA_DIR/dav` / `obsidian-kb` | WebDAV phục vụ `DAV_ROOT`; vault = `DAV_ROOT/VAULT_NAME` |
 | `VAULT_DIR` / `VAULT_GIT_DIR` | `$DAV_ROOT/$VAULT_NAME` / `$KB_DATA_DIR/vault.git` | |
-| `WEBDAV_PORT` / `WEBDAV_USER` | `8751` / `owner` | |
+| `WEBDAV_PORT` / `WEBDAV_USER` | `8751` / `owner` | cổng davguard (tailscale serve trỏ vào) |
+| `RCLONE_PORT` | `8752` | rclone WebDAV, chỉ davguard gọi |
 | `BACKUP_DIR` | (trống = tắt sao lưu) | nơi để `obsidian-kb-*.tar.age` |
 | `BACKUP_AGE_RECIPIENT` | | khoá CÔNG KHAI `age1…` |
 | `BACKUP_KEEP` | `14` | số bản giữ lại |
@@ -88,3 +89,12 @@ cd mcp && uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -e '.[dev]
 deploy/install-units.sh                # bật obsidian-kb-mcp khi .env có token
 curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": true}
 ```
+
+## Thư mục hệ thống không xoá / đổi tên được
+
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `99-Templates` và chính thư mục vault: davguard
+(`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
+đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
+Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc
+xoá rồi cài lại vault từ máy chủ) để đồng bộ trơn lại. Thư mục bị xoá thẳng trên máy chủ: timer chụp tạo lại sau ≤ 5 phút.
+

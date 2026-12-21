@@ -1,0 +1,17 @@
+[Unit]
+Description=obsidian-kb: chặn xoá / đổi tên thư mục hệ thống qua WebDAV (127.0.0.1:8751 → rclone 8752)
+After=network-online.target obsidian-kb-webdav.service
+StartLimitIntervalSec=120
+StartLimitBurst=5
+
+[Service]
+Type=simple
+ExecStart=@ROOT@/deploy/davguard.sh
+Restart=on-failure
+RestartSec=3
+MemoryMax=256M
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

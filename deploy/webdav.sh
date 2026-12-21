@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# WebDAV cho Remotely Save (Obsidian iPhone): chỉ nghe 127.0.0.1; iPhone vào qua `tailscale serve --https=8751`.
+# WebDAV cho Remotely Save (Obsidian iPhone): rclone nghe 127.0.0.1:$RCLONE_PORT (8752), CHỈ davguard gọi vào;
+# iPhone → `tailscale serve --https=8751` → davguard 127.0.0.1:$WEBDAV_PORT (chặn xoá / đổi tên thư mục hệ thống) → rclone.
 # File .md nằm thẳng trên đĩa → MCP đọc được ngay. KHÔNG bật mã hoá của Remotely Save (MCP sẽ không đọc được file).
 set -euo pipefail
 . "$(dirname "$0")/_env.sh"
@@ -14,7 +15,7 @@ command -v rclone >/dev/null || die "chưa cài rclone (sudo apt install rclone)
 # Log NOTICE chỉ vào journal của user trên máy này; lỗi file có thể in tên file.
 exec rclone serve webdav "$DAV_ROOT" \
   --local-unicode-normalization \
-  --addr "127.0.0.1:$WEBDAV_PORT" \
+  --addr "127.0.0.1:$RCLONE_PORT" \
   --htpasswd "$HTPASSWD_FILE" \
   --realm obsidian-kb \
   --exclude "/*/.trash/**" \

@@ -16,6 +16,11 @@ if [ "$force" = 0 ] && [ -n "$(find "$VAULT_DIR" -mindepth 1 -newerct '-20 secon
   exit 0
 fi
 
+# thư mục hệ thống luôn có (lỡ bị xoá thẳng trên máy chủ): iPhone đồng bộ lại về
+for f in "${SYSTEM_FOLDERS[@]}"; do
+  [ -d "$VAULT_DIR/$f" ] || { mkdir -p "$VAULT_DIR/$f" && echo "tạo lại thư mục hệ thống $f"; }
+done
+
 kgit add -A
 if kgit diff --cached --quiet; then
   exit 0
