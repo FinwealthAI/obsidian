@@ -26,6 +26,7 @@ import unicodedata
 from collections import defaultdict
 from collections.abc import Callable
 from pathlib import Path
+from datetime import date
 from typing import Any
 
 from .aliases import AliasTable
@@ -71,7 +72,7 @@ def clean_value(value: Any) -> str:
     s = " ".join(s.split()).strip()
     if len(s) > MAX_VALUE:
         raise Invalid("giá trị quá dài")
-    if any(b in s for b in _BAD) or s.startswith(("#", ">", "|")):
+    if any(b in s for b in _BAD) or s.startswith(("#", ">", "|", "[")):
         raise Invalid("giá trị có ký tự không cho phép")
     return s
 
@@ -84,6 +85,11 @@ def clean_day(raw: Any) -> str:
     y, mo, d = m.group(1), int(m.group(2)), int(m.group(3))
     if month_day(f"{d}/{mo}") is None or (y and not 1900 <= int(y) <= 2100):
         raise Invalid("ngày không hợp lệ")
+    if y:
+        try:
+            date(int(y), mo, d)                  # 29/02 năm không nhuận
+        except ValueError:
+            raise Invalid("ngày không hợp lệ") from None
     return f"{d:02d}/{mo:02d}" + (f"/{y}" if y else "")
 
 
@@ -209,6 +215,8 @@ def apply_items(text: str, items: list[sqlite3.Row]) -> str:
     """Ghi các gợi ý đã duyệt vào nội dung hồ sơ. Chỉ viết lại frontmatter khi có ngày (giữ nguyên cách chủ viết)."""
     m = FRONTMATTER_RE.match(text)
     fm, body = split_frontmatter(text)
+    if m and len(body) == len(text):            # có khối --- nhưng YAML lỗi: không đụng (tránh nhân đôi frontmatter)
+        raise VaultError("frontmatter YAML lỗi: sửa trên Obsidian")
     fm_changed = False
     for r in items:
         if r["kind"] == "birthday":
@@ -221,7 +229,7 @@ def apply_items(text: str, items: list[sqlite3.Row]) -> str:
         elif r["kind"] == "anniversary":
             lst = fm.get("anniversaries")
             lst = list(lst) if isinstance(lst, list) else ([lst] if lst else [])
-            if (month_day(r["day"]), r["value"]) not in anniversaries(lst):
+            if (month_day(r["day"]), r["value"][:120]) not in anniversaries(lst):
                 lst.append(f"{r['day'][:5]}: {r['value']}")
                 fm["anniversaries"] = lst
                 fm_changed = True
@@ -324,7 +332,9 @@ class Reviewer:
         rejected = self.store.mark(no, "rejected", only_from=("pending", "approved"))
         applied = self.apply(table)
         wrote = False
-        if raw is None or self._quiet(self.vault.machine_path(REVIEW), self.file_quiet_s):
+        if raw is None and not self.store.by_state("pending", "approved"):
+            pass                                    # chưa có gợi ý nào: không tạo file duyệt rỗng
+        elif raw is None or self._quiet(self.vault.machine_path(REVIEW), self.file_quiet_s):
             wrote = self.vault.write_machine(REVIEW, self.render(table), message="auto: gợi ý hồ sơ", expect=raw)
         return {"approved": approved, "rejected": rejected, "applied": applied, "wrote": int(wrote)}
 

@@ -41,6 +41,8 @@ class FakeAliases:
             raise AliasUnavailable("chưa có")
         return AliasTable.parse(self.body)
 
+    cached_table = table
+
 
 @pytest.fixture
 def vault_dir(tmp_path):

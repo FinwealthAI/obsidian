@@ -185,3 +185,32 @@ def test_internal_api_auth_host_and_flow(people, store):
         assert client.get("/healthz").json()["people"]["suggestions"]["pending"] == 1
     with _client(people, store, token="") as client:            # chưa đặt token → API tắt
         assert client.get("/internal/people", headers=h).status_code == 404
+
+
+def test_review_fixes_from_neon(people, store, tmp_path):
+    from obsidian_kb.aliases import AliasUnavailable, SharedAliases
+    from obsidian_kb.people import append_line, edit_section
+    from obsidian_kb.vault import VaultError
+    # API nội bộ không gọi mạng: chưa có bảng nào → lỗi ngay, không gọi opener
+    def boom(*a, **k):
+        raise AssertionError("không được gọi comm-radar")
+    sa = SharedAliases("http://x/internal/aliases", "t" * 32, tmp_path / "none.json", opener=boom)
+    with pytest.raises(AliasUnavailable):
+        sa.cached_table()
+    # YAML lỗi → không nhân đôi frontmatter
+    store.add(KEY_HUNG, "interest", "tennis", state="approved")
+    with pytest.raises(VaultError):
+        apply_items("---\nrole: [\n---\n# H\n", store.by_state("approved"))
+    # CRLF: không thêm mục trùng
+    out = edit_section("# H\r\n\r\n## Ghi chú\r\n\r\n- cũ\r\n", "Ghi chú", lambda s: append_line(s, "mới"))
+    assert out.count("## Ghi chú") == 1 and "- cũ\n- mới" in out.replace("\r", "")
+    with pytest.raises(Invalid):
+        clean_day("2023-02-29")
+    assert clean_day("2024-02-29") == "29/02/2024"
+    with pytest.raises(Invalid):
+        clean_value("[x] giả checkbox")
+
+
+def test_no_review_file_without_suggestions(people, store):
+    rv = Reviewer(people.vault, people.index, store, lambda: T, clock=lambda: FAR)
+    assert rv.run_once()["wrote"] == 0 and not (people.vault.root / REVIEW).exists()

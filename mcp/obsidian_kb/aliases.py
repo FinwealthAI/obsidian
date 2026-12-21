@@ -161,6 +161,16 @@ class SharedAliases:
             tmp.unlink(missing_ok=True)
             self._note(f"không ghi được bản sao ({type(exc).__name__})")
 
+    def cached_table(self) -> AliasTable:
+        """Bảng đang giữ trong bộ nhớ hoặc bản sao trên đĩa — KHÔNG gọi mạng (API nội bộ do comm-radar gọi vào không
+        được gọi ngược comm-radar). Chưa có gì → AliasUnavailable."""
+        with self._lock:
+            if self._table is None:
+                self._table = self._read_cache()
+            if self._table is None:
+                raise AliasUnavailable("chưa có bảng bí danh (chưa từng tải được, không có bản sao)")
+            return self._table
+
     def table(self) -> AliasTable:
         with self._lock:
             now = self._clock()

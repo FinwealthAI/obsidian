@@ -581,7 +581,7 @@ def create_app(ctx: Ctx):
             return bad
 
         def keys() -> list[str]:
-            table = ctx.aliases.table()
+            table = ctx.aliases.cached_table()          # không gọi ngược comm-radar
             ctx.index.refresh()
             return sorted(followed_keys(ctx.index, table))
         try:
@@ -600,7 +600,7 @@ def create_app(ctx: Ctx):
         except (ValueError, AttributeError):
             return JSONResponse({"error": "JSON sai"}, status_code=400)
         try:
-            out = await anyio.to_thread.run_sync(lambda: accept(ctx.store, ctx.index, ctx.aliases.table(), items))
+            out = await anyio.to_thread.run_sync(lambda: accept(ctx.store, ctx.index, ctx.aliases.cached_table(), items))
         except Invalid as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except AliasUnavailable:
@@ -647,8 +647,10 @@ def make_ctx(settings: Settings) -> Ctx:
         linker = AutoLinker(vault, index, aliases.table, NameMatcher(match_url(settings.aliases_url),
                                                                      settings.aliases_token),
                             quiet_s=settings.autolink_quiet_s)
-    store = SuggestionStore(settings.data_dir / "suggestions.sqlite")
-    reviewer = Reviewer(vault, index, store, aliases.table, quiet_s=settings.autolink_quiet_s)
+    store = reviewer = None
+    if settings.internal_token:                  # chưa nối comm-radar → không có gợi ý, không tạo file duyệt
+        store = SuggestionStore(settings.data_dir / "suggestions.sqlite")
+        reviewer = Reviewer(vault, index, store, aliases.table, quiet_s=settings.autolink_quiet_s)
     return Ctx(settings, vault, index, aliases, linker, store, reviewer)
 
 
