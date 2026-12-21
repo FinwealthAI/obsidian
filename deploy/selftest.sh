@@ -10,7 +10,7 @@ ok() { echo "✓ $*"; }
 
 "$here/init-vault.sh" >/dev/null
 v="$KB_DATA_DIR/dav/obsidian-kb"; g="$KB_DATA_DIR/vault.git"
-for d in 00-Inbox 01-People 02-Meetings 03-Policies 99-Templates; do [ -d "$v/$d" ] || fail "thiếu $d"; done
+for d in 00-Inbox 01-People 02-Meetings 03-Policies 04-Me 99-Templates; do [ -d "$v/$d" ] || fail "thiếu $d"; done
 [ -f "$v/99-Templates/Biên bản họp.md" ] || fail "thiếu mẫu biên bản"
 [ ! -e "$v/.git" ] || fail ".git nằm trong vault"
 [ "$(stat -c %a "$KB_DATA_DIR")" = 700 ] || fail "thư mục dữ liệu không phải 700"

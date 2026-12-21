@@ -9,6 +9,7 @@ central-brain tra cứu và đề xuất ghi qua MCP `127.0.0.1:8750/mcp` (thư 
 | `01-People/` | hồ sơ dài về người, neo bằng `person_key` (mã `ng-…` của comm-radar) trong frontmatter — máy tự điền, chủ không gõ |
 | `02-Meetings/` | `YYYY-MM-DD Tiêu đề.md`: bối cảnh, nội dung, quyết định, việc phát sinh (chỉ ghi lại) |
 | `03-Policies/` | quy trình, chính sách: `status: active \| deprecated`, lịch sử thay đổi |
+| `04-Me/` | thông tin của CHÍNH CHỦ theo lĩnh vực (`Chung`, `Tài chính`, `Sức khoẻ`, `Công việc`, `Nguyên tắc`): trợ lý đọc `get_owner_profile` trước khi tư vấn; chỉ thêm điều chủ nói rõ qua `append_owner_note` (thẻ duyệt) |
 | `99-Templates/` | mẫu cho Obsidian (plugin lõi Templates) |
 
 Thông tin cá nhân người (ngày sinh, sở thích, khẩu vị…) CHỈ lưu ở đây; bảng bí danh vẫn ở comm-radar. Việc có hạn vẫn vào Lời nhắc iPhone.
@@ -160,7 +161,7 @@ và các mục của mẫu hồ sơ.
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
-`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `99-Templates`, `01-People/_Danh bạ` và chính thư mục vault: davguard
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ` và chính thư mục vault: davguard
 (`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc

@@ -30,7 +30,7 @@ LOCK_FILE="$KB_DATA_DIR/vault.lock"
 HTPASSWD_FILE="$KB_DATA_DIR/webdav.htpasswd"
 WEBDAV_PORT="$(env_get WEBDAV_PORT 8751)"      # davguard (lớp chặn xoá thư mục hệ thống) — tailscale serve trỏ vào đây
 RCLONE_PORT="$(env_get RCLONE_PORT 8752)"      # rclone WebDAV, chỉ davguard gọi
-SYSTEM_FOLDERS=(00-Inbox 01-People 02-Meetings 03-Policies 99-Templates)
+SYSTEM_FOLDERS=(00-Inbox 01-People 02-Meetings 03-Policies 04-Me 99-Templates)
 WEBDAV_USER="$(env_get WEBDAV_USER owner)"
 
 # git của kho: lịch sử NGOÀI vault (WebDAV không thấy, không đồng bộ lên iPhone)

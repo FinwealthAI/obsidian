@@ -13,6 +13,7 @@ import hmac
 import json
 import logging
 import re
+import time
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -39,12 +40,20 @@ from .masking import Masker
 from .people import SECTIONS as PEOPLE_SECTIONS
 from .people import append_line, edit_section
 from .suggest import Invalid, Reviewer, SuggestionStore, accept, followed_keys
-from .vault import Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
+from .vault import PRIVATE, Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
 
 log = logging.getLogger("obsidian_kb")
 READ_ONLY = ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False)
 WRITES = ToolAnnotations(readOnlyHint=False, destructiveHint=False, idempotentHint=False, openWorldHint=False)
 Folder = Literal["00-Inbox", "01-People", "02-Meetings", "03-Policies"]
+MeDomain = Literal["Chung", "Tài chính", "Sức khoẻ", "Công việc", "Nguyên tắc"]
+ME_DOMAINS = MeDomain.__args__
+MAX_ME_LINE = 300          # thẻ duyệt hiện trọn câu (tóm tắt ≤ 400 ký tự)
+ME_LIMIT = 6000
+# "Sức khoẻ" / "Sức khỏe": hai kiểu bỏ dấu, chủ có thể tạo file trên iPhone theo kiểu kia
+ME_VARIANTS = {"Sức khoẻ": ("Sức khoẻ", "Sức khỏe")}
+_HIDDEN = re.compile(r"[\u0000-\u0008\u000b-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]")
+_COMMENT = re.compile(r"<!--.*?-->", re.S)
 MeetingKind = Literal["họp", "gọi", "gặp"]
 Section = Literal["Thông tin cá nhân", "Phong cách làm việc", "Điểm mạnh / điểm yếu", "Lịch sử hợp tác", "Hoạt động",
                   "Chiến lược quan hệ", "Ghi chú"]
@@ -61,7 +70,10 @@ NO_TABLE = ("Chưa có bảng bí danh từ comm-radar nên không trả nội d
 
 INSTRUCTIONS = """\
 obsidian-kb: kho ghi chú Obsidian của chủ — biên bản họp / cuộc gọi / gặp mặt (02-Meetings), quy trình và chính sách nội
-bộ (03-Policies), hồ sơ dài về người quan trọng (01-People), ghi chú nhanh (00-Inbox).
+bộ (03-Policies), hồ sơ dài về người quan trọng (01-People), ghi chú nhanh (00-Inbox), thông tin của chính chủ (04-Me).
+- TRƯỚC khi tư vấn / gợi ý cho chủ (tiền, sức khoẻ, công việc, quyết định) → get_owner_profile(đúng MỘT lĩnh vực đang
+  bàn; include_general chỉ khi cần hoàn cảnh chung): mục tiêu, nguyên tắc chủ tự ghi. Tư vấn phải hợp với các điều đó.
+  04-Me không có trong search_notes / list_notes / read_note.
 - Tìm theo từ khoá hoặc bí danh người → search_notes; đọc nguyên ghi chú → read_note(path) (trả kèm `version`).
 - Mọi thứ về một người (thông tin cá nhân, phong cách, hoạt động, hồ sơ dài + các biên bản có người đó) →
   get_person_dossier(bí danh). Sinh nhật / ngày kỷ niệm sắp tới của mọi người → get_upcoming_dates.
@@ -78,6 +90,8 @@ obsidian-kb GHI: chỉ khi chủ yêu cầu. Viết người bằng BÍ DANH (NG
 - Biên bản họp / cuộc gọi / gặp → create_meeting_note (tạo mới, không đè). Việc có hạn → Lời nhắc iPhone, không ghi ở đây.
 - Quy trình / chính sách → upsert_policy (sửa bản có sẵn: đọc read_note trước, gửi đúng `version`).
 - Hồ sơ dài về người → update_person_note (thay cả mục: cần `version`).
+- Chủ NÓI RÕ một điều bền lâu về chính mình (nguyên tắc, mục tiêu, sở thích, hoàn cảnh: "tôi không chơi margin",
+  "tôi dị ứng tôm") → đề xuất append_owner_note(lĩnh vực, câu đó). Không tự suy đoán điều chủ không nói.
 Lỗi "đã đổi từ lần đọc trước": chủ vừa sửa trên iPhone — đọc lại, KHÔNG ghi đè.
 """
 
@@ -285,6 +299,8 @@ def build_read(ctx: Ctx) -> MCPServer:
         """
         m = ctx.masker()
         rel = _resolve(ctx, m, path)
+        if rel.split("/", 1)[0] in PRIVATE:
+            return {"ok": False, "error": "04-Me chỉ đọc qua get_owner_profile(lĩnh vực)"}
         text, version = ctx.vault.read(rel)
         fm, body = split_frontmatter(text)
         masked = m.mask(body)
@@ -350,6 +366,42 @@ def build_read(ctx: Ctx) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     @_guard
+    def get_owner_profile(domain: MeDomain = "Chung", include_general: bool = False) -> dict:
+        """Thông tin của CHÍNH CHỦ (04-Me) cho MỘT lĩnh vực: hoàn cảnh, mục tiêu, nguyên tắc, sở thích chủ tự ghi. Đọc
+        TRƯỚC khi tư vấn lĩnh vực đó để lời khuyên hợp với chủ. Chỉ đọc đúng lĩnh vực cần (không đọc thừa sức khoẻ /
+        tài chính).
+
+        Args:
+            domain: Chung | Tài chính | Sức khoẻ | Công việc | Nguyên tắc.
+            include_general: kèm phần "Chung" (hoàn cảnh chung) — chỉ khi cần.
+        """
+        if domain not in ME_DOMAINS:
+            return {"ok": False, "error": "lĩnh vực không hợp lệ"}
+        m = ctx.masker()
+        out = {}
+        for d in dict.fromkeys(["Chung", domain] if include_general else [domain]):
+            rel = _me_rel(ctx, d)
+            try:
+                text, version = ctx.vault.read(rel)
+            except VaultError:
+                out[d] = {"text": "", "missing": True}
+                continue
+            _fm, body = split_frontmatter(text)
+            body = _COMMENT.sub("", _HIDDEN.sub("", body)).strip()
+            masked = m.mask(body)
+            item = {"text": masked, "version": version}
+            if len(masked) > ME_LIMIT:                    # giữ phần đầu + phần MỚI NHẤT (dòng thêm vào cuối file)
+                item.update(text=masked[:1500] + "\n…\n" + masked[-(ME_LIMIT - 1500):], truncated=True,
+                            total_chars=len(masked))
+            out[d] = item
+        empty = not any(any(line.strip() and not line.lstrip().startswith("#") for line in v["text"].splitlines())
+                        for v in out.values())
+        return {"note": DATA_NOTE, "domain": domain, "profile": out,
+                "hint": "Chủ chưa ghi gì: tư vấn chung, có thể hỏi chủ." if empty else
+                        "Tư vấn hợp với các điều chủ đã ghi; mâu thuẫn thì nói rõ."}
+
+    @mcp.tool(annotations=READ_ONLY)
+    @_guard
     def get_process_gaps(days: int = 30) -> dict:
         """Quy trình NÊN GHI: chủ đề chủ hay hỏi người khác cách làm, hoặc trợ lý tìm trong 03-Policies không thấy, gặp
         ≥ 2 lần trong N ngày và chưa có quy trình khớp. Chỉ để GỢI Ý chủ ghi — KHÔNG tự soạn nội dung quy trình.
@@ -381,6 +433,21 @@ def build_read(ctx: Ctx) -> MCPServer:
 
 
 STOPWORDS = {"cua", "cho", "ve", "cac", "nhung", "va", "voi", "trong", "the", "nao", "lam", "sao", "nhu", "la"}
+
+
+ME_QUIET_S = 60
+
+
+def _me_rel(ctx: Ctx, domain: str) -> str:
+    """File của lĩnh vực; "Sức khỏe.md" chủ tự tạo trên iPhone cũng được nhận."""
+    for name in ME_VARIANTS.get(domain, (domain,)):
+        rel = f"04-Me/{name}.md"
+        try:
+            if ctx.vault.exists(rel):
+                return rel
+        except VaultError:
+            continue
+    return f"04-Me/{domain}.md"
 
 
 def host_allowed(host: str, allowed: tuple[str, ...] | list[str]) -> bool:
@@ -433,6 +500,39 @@ def build_write(ctx: Ctx) -> MCPServer:
 
         rel, version = ctx.vault.edit(f"00-Inbox/{day}.md", change, message="mcp: append_inbox")
         return done(m, "append_inbox", rel, version)
+
+    @mcp.tool(annotations=WRITES)
+    @_guard
+    def append_owner_note(domain: MeDomain, text: str) -> dict:
+        """Thêm một điều CHỦ VỪA NÓI RÕ về chính mình vào 04-Me/<lĩnh vực>.md (cuối file, kèm ngày). Chỉ thêm, không sửa.
+
+        Args:
+            domain: Chung | Tài chính | Sức khoẻ | Công việc | Nguyên tắc.
+            text: đúng ý chủ nói, một câu (≤ 500 ký tự), người khác viết bằng bí danh.
+        """
+        text = " ".join(_HIDDEN.sub("", text or "").split())
+        if not text or len(text) > MAX_ME_LINE:
+            return {"ok": False, "error": f"nội dung trống hoặc quá {MAX_ME_LINE} ký tự"}
+        if domain not in ME_DOMAINS:
+            return {"ok": False, "error": "lĩnh vực không hợp lệ"}
+        if any(b in text for b in ("<!--", "-->", "```", "---")) or text.startswith(("#", ">", "|")):
+            return {"ok": False, "error": "nội dung có ký tự định dạng không cho phép"}
+        rel = _me_rel(ctx, domain)
+        try:
+            st = ctx.vault.path(rel, writable=True).stat()
+            if time.time() - max(st.st_mtime, st.st_ctime) < ME_QUIET_S:
+                return {"ok": False, "error": "chủ vừa sửa file này trên máy khác: thử lại sau 1 phút"}
+        except (VaultError, OSError):
+            pass                                           # chưa có file: tạo mới
+        m = ctx.masker()
+        line = f"- {writer(m)(text)} ({ctx.today().strftime('%d/%m/%Y')})\n"
+
+        def change(cur: str | None) -> str:
+            cur = cur if cur is not None else f"# {domain}\n\n"
+            return cur + ("" if cur.endswith("\n") else "\n") + line
+
+        rel, version = ctx.vault.edit(rel, change, message="mcp: append_owner_note")
+        return done(m, "append_owner_note", rel, version)
 
     @mcp.tool(annotations=WRITES)
     @_guard

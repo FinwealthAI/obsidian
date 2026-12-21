@@ -26,8 +26,10 @@ import yaml
 
 log = logging.getLogger(__name__)
 
-FOLDERS = ("00-Inbox", "01-People", "02-Meetings", "03-Policies", "99-Templates")
-WRITABLE = ("00-Inbox", "01-People", "02-Meetings", "03-Policies")
+FOLDERS = ("00-Inbox", "01-People", "02-Meetings", "03-Policies", "04-Me", "99-Templates")
+WRITABLE = ("00-Inbox", "01-People", "02-Meetings", "03-Policies", "04-Me")
+# thông tin của chính chủ (sức khoẻ, tài chính…): KHÔNG vào chỉ mục / search / list / read_note — chỉ get_owner_profile
+PRIVATE = ("04-Me",)
 MAX_FILE = 512 * 1024
 # chờ khoá vault ngắn hơn requestTimeoutMs (20 s) của central-brain: hết giờ thì báo bận, KHÔNG ghi muộn sau khi bên gọi
 # đã bỏ cuộc (bên gọi thử lại sẽ thành ghi đôi)
@@ -142,6 +144,8 @@ class Vault:
     def iter_notes(self) -> Iterator[tuple[str, os.stat_result]]:
         """(đường dẫn NFC, stat) mọi file .md trong các thư mục cho phép; bỏ file / thư mục ẩn và symlink."""
         for top in FOLDERS:
+            if top in PRIVATE:
+                continue
             base = self.root / top
             if not base.is_dir() or base.is_symlink():
                 continue
