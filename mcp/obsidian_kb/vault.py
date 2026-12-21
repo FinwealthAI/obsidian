@@ -210,6 +210,9 @@ class Vault:
                     current = data.decode("utf-8")
                 except UnicodeDecodeError:
                     raise VaultError("ghi chú không phải UTF-8 hợp lệ: sửa trên Obsidian") from None
+            elif expect_version:
+                # đã đọc bản có sẵn mà giờ không còn (chủ xoá / đổi tên trên iPhone): không tạo lại file ma
+                raise Conflict("ghi chú đã bị xoá hoặc đổi tên từ lần đọc trước")
             new = change(current)
             out = new.encode("utf-8")
             if len(out) > MAX_FILE:
@@ -239,8 +242,9 @@ class Vault:
             p = self._locate(rel)
             if not p.is_file():
                 return False
+            disk_rel = os.path.relpath(p, self.root)      # tên trên đĩa (có thể NFD) — tính trước khi xoá
             p.unlink()
-            self._commit(rel, message)
+            self._commit(rel, message, disk_rel=disk_rel)
             return True
 
     def _write_atomic(self, p: Path, data: bytes, *, create: bool) -> None:
@@ -264,12 +268,12 @@ class Vault:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def _commit(self, rel: str, message: str) -> None:
+    def _commit(self, rel: str, message: str, *, disk_rel: str | None = None) -> None:
         if not self.git_dir or not self.git_dir.is_dir():
             return
         base = ["git", f"--git-dir={self.git_dir}", f"--work-tree={self.root}", "-c", "core.quotepath=off",
                 "-c", "user.name=obsidian-kb", "-c", "user.email=obsidian-kb@localhost"]
-        disk_rel = os.path.relpath(self._locate(rel), self.root)
+        disk_rel = disk_rel or os.path.relpath(self._locate(rel), self.root)
         try:
             subprocess.run([*base, "add", "--", disk_rel], check=True, capture_output=True, timeout=30)
             diff = subprocess.run([*base, "diff", "--cached", "--quiet", "--", disk_rel], capture_output=True, timeout=30)

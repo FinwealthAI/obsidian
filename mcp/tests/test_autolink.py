@@ -198,3 +198,52 @@ def test_two_notes_same_person_only_first_linked(ctx):
     linker, _ = _linker(ctx, {"Lan": (KEY_LAN, "code"), "Chị Lan": (KEY_LAN, "code")})
     res = linker.run_once()
     assert res.linked == 1 and res.unresolved == [("01-People/Lan.md", "taken")]
+
+
+def test_crlf_existing_empty_person_key_replaced_not_duplicated():
+    src = "---\r\nperson_key:\r\nrole: x\r\n---\r\nthân\r\n"
+    out = set_person_key(src, KEY_LAN, by_llm=False)
+    assert out == f"---\r\nperson_key: {KEY_LAN}\r\nrole: x\r\n---\r\nthân\r\n"
+    assert out.count("person_key") == 1
+
+
+def test_owner_deletes_note_during_match_no_ghost_file(ctx):
+    _put(ctx, "01-People/Lan.md", "# Lan\n")
+
+    def deleting(names):
+        (ctx.vault.root / "01-People/Lan.md").unlink()
+        return {n: (KEY_LAN, "code") for n in names}
+
+    linker = AutoLinker(ctx.vault, ctx.index, lambda: AliasTable.parse(TABLE), deleting, clock=lambda: 1e12)
+    res = linker.run_once()
+    assert res.linked == 0 and not (ctx.vault.root / "01-People/Lan.md").exists()
+
+
+def test_note_holding_old_merged_key_counts_as_taken(ctx):
+    _put(ctx, "01-People/Cũ.md", f"---\nperson_key: {KEY_OLD}\n---\n# Cũ\n")
+    _put(ctx, "01-People/Hùng.md", "# Hùng\n")
+    linker, _ = _linker(ctx, {"Hùng": (KEY_HUNG, "code")})
+    assert linker.run_once().unresolved == [("01-People/Hùng.md", "taken")]
+
+
+def test_broken_yaml_and_pending_alias_and_bad_key_from_api(ctx):
+    _put(ctx, "01-People/Hỏng.md", "---\nperson_key: [\n---\n# Hỏng\n")
+    _put(ctx, "01-People/Lan.md", "---\naliases: [Lan Mẫu]\n---\n# Lan\n")
+    _put(ctx, "01-People/X.md", "# X\n")
+    linker, fake = _linker(ctx, {"Lan": (KEY_LAN, "code"), "Lan Mẫu": ("", "pending"), "X": ("ng-zz\n", "code")})
+    res = linker.run_once()
+    assert sorted(res.unresolved) == [("01-People/Hỏng.md", "badfm"), ("01-People/Lan.md", "pending"),
+                                      ("01-People/X.md", "nomatch")]
+    assert res.linked == 0 and all("Hỏng" not in c for call in fake.calls for c in call)
+
+
+def test_autolink_interval_floor():
+    from obsidian_kb.config import _interval
+    assert _interval(0) == 0 and _interval(-5) == 0 and _interval(1) == 30 and _interval(300) == 300
+
+
+def test_edit_with_version_on_missing_file_is_conflict(ctx):
+    from obsidian_kb.vault import Conflict
+    with pytest.raises(Conflict):
+        ctx.vault.edit("01-People/Không có.md", lambda cur: "x", expect_version="abc")
+    assert not (ctx.vault.root / "01-People/Không có.md").exists()

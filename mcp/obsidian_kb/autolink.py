@@ -26,6 +26,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+import yaml
+
 from .aliases import AliasTable
 from .index import PERSON_KEY_RE, Index, title_of
 from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, machine_owned, nfc, split_frontmatter
@@ -43,6 +45,8 @@ REASONS = {
     "many": "các tên chỉ về nhiều người khác nhau",
     "taken": "người này đã có hồ sơ khác",
     "badkey": "person_key sai dạng (đúng dạng ng-… hoặc none)",
+    "badfm": "frontmatter (phần --- đầu file) sai cú pháp YAML",
+    "error": "không đọc / ghi được file (vd không phải UTF-8)",
 }
 
 
@@ -104,7 +108,7 @@ def set_person_key(text: str, key: str, *, by_llm: bool) -> str:
     if inner is None:                                   # frontmatter rỗng "---\n---"
         return "---" + nl + lines + nl + "---" + nl + text[m.end():]
     inner = re.sub(r"^person_key_by[ \t]*:[^\r\n]*(?:\r?\n|\Z)", "", inner, flags=re.M)
-    pat = re.compile(r"^person_key[ \t]*:[^\r\n]*$", re.M)
+    pat = re.compile(r"^person_key[ \t]*:[^\r\n]*(?=\r?$)", re.M)     # re.M: "$" không khớp trước "\r\n"
     if pat.search(inner):
         inner = pat.sub(lambda _m: lines, inner, count=1)
     else:
@@ -117,6 +121,17 @@ class Result:
     linked: int = 0
     waiting: int = 0           # chưa đủ yên / đang chờ LLM
     unresolved: list[tuple[str, str]] = field(default_factory=list)   # (đường dẫn, lý do)
+
+
+def frontmatter_broken(text: str) -> bool:
+    """Có khối --- nhưng YAML lỗi / không phải dict (split_frontmatter nuốt lỗi và trả {})."""
+    m = FRONTMATTER_RE.match(text)
+    if not m or not (m.group(1) or "").strip():
+        return False
+    try:
+        return not isinstance(yaml.safe_load(m.group(1)), dict)
+    except yaml.YAMLError:
+        return True
 
 
 def _key_state(fm: dict[str, Any]) -> str:
@@ -152,6 +167,9 @@ class AutoLinker:
                 text, version = self.vault.read(rel)
             except (VaultError, OSError):
                 continue
+            if frontmatter_broken(text):
+                res.unresolved.append((rel, "badfm"))
+                continue
             fm, body = split_frontmatter(text)
             state = _key_state(fm)
             if state in ("ok", "none"):
@@ -181,26 +199,31 @@ class AutoLinker:
         pending = False
         for n in names:
             key, by = found.get(n, ("", ""))
-            if key and by in MATCHED:
+            if key and by in MATCHED and PERSON_KEY_RE.match(table.current_key(key)):
                 keys.setdefault(table.current_key(key), set()).add(by)
             pending = pending or by == "pending"
         if len(keys) > 1:
             res.unresolved.append((rel, "many"))
             return
-        if not keys:
+        if pending or not keys:      # còn tên chờ LLM: chờ đủ kết quả (có thể ra người khác → "many")
             if pending:
                 res.waiting += 1
             res.unresolved.append((rel, "pending" if pending else "nomatch"))
             return
         key, bys = next(iter(keys.items()))
-        if key in taken or any(r["path"] != rel for r in self.index.people_notes(key)):
+        same = {key} | {old for old in table.moved if table.current_key(old) == key}   # cả mã cũ đã gộp
+        if same & taken or any(r["path"] != rel for k in same for r in self.index.people_notes(k)):
             res.unresolved.append((rel, "taken"))
             return
         try:
             self.vault.edit(rel, lambda cur: set_person_key(cur or "", key, by_llm="code" not in bys),
                             expect_version=version, require_version=True, message="auto: gắn mã người")
         except Conflict:
-            res.waiting += 1         # chủ vừa sửa trong lúc chờ comm-radar: lượt sau
+            res.waiting += 1         # chủ vừa sửa / xoá / đổi tên trong lúc chờ comm-radar: lượt sau
+            return
+        except VaultError as exc:    # một file hỏng không làm hỏng cả lượt; log không ghi tên file
+            log.warning("gắn mã người: bỏ một file (%s)", type(exc).__name__)
+            res.unresolved.append((rel, "error"))
             return
         taken.add(key)
         res.linked += 1
