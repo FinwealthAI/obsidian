@@ -51,6 +51,8 @@ class Settings:
     aliases_ttl_s: float
     tz: ZoneInfo
     backup_dir: Path | None = None
+    autolink_interval_s: float = 300.0   # 0 = tắt tự gắn mã người
+    autolink_quiet_s: float = 1800.0
 
 
 def load(environ: dict[str, str] | None = None, env_file: Path | None = None) -> Settings:
@@ -95,4 +97,6 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
         aliases_ttl_s=max(float(get("COMM_RADAR_ALIASES_TTL_S", "60")), 5.0),
         tz=ZoneInfo(get("TZ_NAME", "Asia/Ho_Chi_Minh")),
         backup_dir=Path(get("BACKUP_DIR")).expanduser() if get("BACKUP_DIR") else None,
+        autolink_interval_s=max(float(get("AUTOLINK_INTERVAL_S", "300")), 0.0),
+        autolink_quiet_s=max(float(get("AUTOLINK_QUIET_S", "1800")), 60.0),
     )

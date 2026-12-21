@@ -6,8 +6,9 @@ updated: "{{date:YYYY-MM-DD}}"
 ---
 # {{title}}
 
-<!-- person_key: mã người cố định của comm-radar (ng-…), lấy ở trang Người của comm-radar. Là chỗ neo duy nhất:
-     đổi tên file hay tên thường gọi không mất liên kết. Hồ sơ NGẮN (sở thích, ngày kỷ niệm, khẩu vị) ghi ở comm-radar. -->
+<!-- KHÔNG cần gõ mã: đặt tên file là tên người (như trong comm-radar). Anh ngừng sửa 30 phút thì máy tự điền
+     person_key (mã người cố định của comm-radar); không nhận ra thì xem 01-People/_Chưa nhận ra.md.
+     Người không có trong comm-radar: ghi person_key: none. Hồ sơ NGẮN (sở thích, ngày kỷ niệm, khẩu vị) ở comm-radar. -->
 
 ## Phong cách làm việc
 

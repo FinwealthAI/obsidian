@@ -26,6 +26,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .aliases import AliasUnavailable, SharedAliases
+from .autolink import AutoLinker, NameMatcher, match_url
 from .config import Settings
 from .index import Index, window
 from .masking import Masker
@@ -69,8 +70,10 @@ Lỗi "đã đổi từ lần đọc trước": chủ vừa sửa trên iPhone �
 
 
 class Ctx:
-    def __init__(self, settings: Settings, vault: Vault, index: Index, aliases: SharedAliases):
+    def __init__(self, settings: Settings, vault: Vault, index: Index, aliases: SharedAliases,
+                 linker: AutoLinker | None = None):
         self.settings, self.vault, self.index, self.aliases = settings, vault, index, aliases
+        self.linker = linker
 
     def masker(self) -> Masker:
         return Masker(self.aliases.table())
@@ -519,13 +522,25 @@ def create_app(ctx: Ctx):
                 return False
         table = await anyio.to_thread.run_sync(probe)   # table() có thể gọi comm-radar (tới 2 s): không chặn event loop
         backup = await anyio.to_thread.run_sync(backup_status, ctx.settings.backup_dir)
+        last = ctx.linker.last if ctx.linker else None
+        people = {"enabled": ctx.linker is not None,
+                  "unlinked": None if last is None else len(last.unresolved)}    # chỉ số đếm, không tên
         return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir(),
-                             "backup": backup})
+                             "backup": backup, "people": people})
+
+    async def autolink_loop() -> None:
+        await anyio.sleep(20)                       # để MCP lên trước
+        while True:
+            await anyio.to_thread.run_sync(ctx.linker.tick)
+            await anyio.sleep(s.autolink_interval_s)
 
     @asynccontextmanager
     async def lifespan(_app):
-        async with read_mcp.session_manager.run(), write_mcp.session_manager.run():
+        async with read_mcp.session_manager.run(), write_mcp.session_manager.run(), anyio.create_task_group() as tg:
+            if ctx.linker is not None:
+                tg.start_soon(autolink_loop)
             yield
+            tg.cancel_scope.cancel()
 
     main = Starlette(routes=[Route("/healthz", healthz)], lifespan=lifespan)
 
@@ -543,7 +558,12 @@ def make_ctx(settings: Settings) -> Ctx:
     index = Index(vault, settings.index_db)
     aliases = SharedAliases(settings.aliases_url, settings.aliases_token, settings.aliases_cache,
                             ttl_s=settings.aliases_ttl_s)
-    return Ctx(settings, vault, index, aliases)
+    linker = None
+    if settings.autolink_interval_s > 0:
+        linker = AutoLinker(vault, index, aliases.table, NameMatcher(match_url(settings.aliases_url),
+                                                                     settings.aliases_token),
+                            quiet_s=settings.autolink_quiet_s)
+    return Ctx(settings, vault, index, aliases, linker)
 
 
 def main() -> None:

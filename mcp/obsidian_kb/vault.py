@@ -79,6 +79,13 @@ def join_frontmatter(fm: dict[str, Any], body: str) -> str:
     return f"---\n{raw}\n---\n{body.lstrip(chr(10))}"
 
 
+def machine_owned(parts: list[str] | str) -> bool:
+    """Đường dẫn (bỏ thư mục gốc) có thành phần bắt đầu bằng "_" → vùng máy quản lý."""
+    if isinstance(parts, str):
+        parts = parts.split("/")[1:]
+    return any(p.startswith("_") for p in parts)
+
+
 class Vault:
     def __init__(self, root: Path, git_dir: Path | None, lock_file: Path):
         self.root = Path(root)
@@ -86,8 +93,11 @@ class Vault:
         self.lock_file = Path(lock_file)
 
     # ------------------------------------------------------------------ đường dẫn
-    def check(self, rel: str, *, writable: bool = False) -> str:
-        """Kiểm tra và chuẩn hoá đường dẫn tương đối (NFC, '/')."""
+    def check(self, rel: str, *, writable: bool = False, machine: bool = False) -> str:
+        """Kiểm tra và chuẩn hoá đường dẫn tương đối (NFC, '/').
+
+        Vùng MÁY QUẢN LÝ (thành phần bắt đầu bằng "_", vd `01-People/_Chưa nhận ra.md`): máy chủ tự viết lại, agent
+        không đọc / ghi (machine=False → từ chối); chỉ write_machine (machine=True) ghi, và chỉ vào vùng đó."""
         rel = nfc(str(rel or "")).strip()
         if not rel or "\0" in rel or "\\" in rel or rel.startswith("/") or len(rel) > 300:
             raise VaultError("đường dẫn không hợp lệ")
@@ -98,6 +108,8 @@ class Vault:
             raise VaultError("chỉ đọc / ghi file .md")
         if parts[0] not in (WRITABLE if writable else FOLDERS) or len(parts) < 2:
             raise VaultError("ngoài các thư mục của kho" if not writable else "không ghi vào thư mục này")
+        if machine_owned(parts[1:]) != machine:
+            raise VaultError("vùng máy quản lý: chỉ máy chủ tự viết" if not machine else "không phải vùng máy quản lý")
         return "/".join(parts)
 
     def _locate(self, rel: str) -> Path:
@@ -134,11 +146,13 @@ class Vault:
             if not base.is_dir() or base.is_symlink():
                 continue
             for dirpath, dirnames, filenames in os.walk(base, followlinks=False):
-                dirnames[:] = [d for d in dirnames if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d))]
+                # "." ẩn; "_" vùng máy quản lý (máy tự viết, agent không đọc — xem check)
+                dirnames[:] = [d for d in dirnames if not d.startswith((".", "_"))
+                               and not os.path.islink(os.path.join(dirpath, d))]
                 for f in filenames:
                     full = os.path.join(dirpath, f)
                     # bản xung đột đồng bộ (vd "x.sync-conflict-…md"): không đưa agent đọc / sửa nhầm; chủ xử lý trên Obsidian
-                    if (f.startswith(".") or not f.endswith(".md") or os.path.islink(full)
+                    if (f.startswith((".", "_")) or not f.endswith(".md") or os.path.islink(full)
                             or ".sync-conflict-" in f or ".conflict" in f.lower()):
                         continue
                     rel = nfc(os.path.relpath(full, self.root).replace(os.sep, "/"))
@@ -203,6 +217,31 @@ class Vault:
             self._write_atomic(p, out, create=current is None)
             self._commit(rel, message or f"mcp: {rel}")
             return rel, version_of(out)
+
+    def write_machine(self, rel: str, text: str, *, message: str) -> bool:
+        """Viết lại một file vùng máy quản lý (chỉ khi nội dung đổi). Trả True nếu đã ghi."""
+        rel = self.check(rel, writable=True, machine=True)
+        data = text.encode("utf-8")
+        if len(data) > MAX_FILE:
+            raise VaultError("ghi chú quá lớn")
+        with self.locked():
+            p = self._locate(rel)
+            if p.is_file() and p.read_bytes() == data:
+                return False
+            self._write_atomic(p, data, create=not p.exists())
+            self._commit(rel, message)
+            return True
+
+    def remove_machine(self, rel: str, *, message: str) -> bool:
+        """Xoá một file vùng máy quản lý (vd người đã gộp). Trả True nếu đã xoá."""
+        rel = self.check(rel, writable=True, machine=True)
+        with self.locked():
+            p = self._locate(rel)
+            if not p.is_file():
+                return False
+            p.unlink()
+            self._commit(rel, message)
+            return True
 
     def _write_atomic(self, p: Path, data: bytes, *, create: bool) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)

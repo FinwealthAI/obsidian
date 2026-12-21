@@ -6,7 +6,7 @@ central-brain tra cứu và đề xuất ghi qua MCP `127.0.0.1:8750/mcp` (thư 
 | Thư mục vault | Nội dung |
 |---|---|
 | `00-Inbox/` | ghi chú nhanh, mỗi ngày một file `YYYY-MM-DD.md`, chỉ thêm cuối |
-| `01-People/` | hồ sơ dài về người, neo bằng `person_key` (mã `ng-…` của comm-radar) trong frontmatter |
+| `01-People/` | hồ sơ dài về người, neo bằng `person_key` (mã `ng-…` của comm-radar) trong frontmatter — máy tự điền, chủ không gõ |
 | `02-Meetings/` | `YYYY-MM-DD Tiêu đề.md`: bối cảnh, nội dung, quyết định, việc phát sinh (chỉ ghi lại) |
 | `03-Policies/` | quy trình, chính sách: `status: active \| deprecated`, lịch sử thay đổi |
 | `99-Templates/` | mẫu cho Obsidian (plugin lõi Templates) |
@@ -48,6 +48,7 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `COMM_RADAR_ALIASES_TOKEN` | (bắt buộc) | = `ALIASES_READ_TOKEN` trong `.env` của comm-radar |
 | `COMM_RADAR_ALIASES_URL` | `http://127.0.0.1:8710/internal/aliases` | |
 | `MCP_PORT` / `MCP_ALLOWED_HOSTS` | `8750` / `127.0.0.1:8750,localhost:8750` | |
+| `AUTOLINK_INTERVAL_S` / `AUTOLINK_QUIET_S` | `300` / `1800` | tự gắn mã người: mỗi 5 phút, chỉ hồ sơ chủ đã ngừng sửa 30 phút (`0` = tắt) |
 
 Sinh token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` (mỗi token một giá trị).
 
@@ -89,8 +90,23 @@ Kiểm script: `deploy/selftest.sh` (thư mục tạm, không đụng vault th�
 cd mcp && uv venv -p 3.12 .venv && uv pip install -p .venv/bin/python -e '.[dev]'
 .venv/bin/python -m pytest -q          # test trên thư mục tạm
 deploy/install-units.sh                # bật obsidian-kb-mcp khi .env có token
-curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": true}
+curl -s 127.0.0.1:8750/healthz         # {"ok": true, "aliases": true, "vault": true, "backup": …, "people": …}
 ```
+
+## Tự gắn mã người (không phải gõ `ng-…`)
+
+Chủ tạo `01-People/<tên người>.md` (tên như trong comm-radar; thêm `aliases:` nếu hay gọi cách khác). Luồng nền của MCP
+(`mcp/obsidian_kb/autolink.py`, 5 phút/lần) gửi tên file + tiêu đề + `aliases` của hồ sơ CHƯA có `person_key` và đã
+ngừng sửa ≥ 30 phút tới comm-radar `POST /internal/aliases/match` (cùng token bảng bí danh). Mọi tên chỉ về đúng một
+người, chưa hồ sơ nào khác giữ mã đó → ghi đúng dòng `person_key:` (khớp nhờ LLM thêm `person_key_by: llm` để chủ soát),
+commit "auto: gắn mã người". File đổi trong lúc chờ → huỷ, lượt sau làm lại.
+
+Không nhận ra / nhiều người / trùng hồ sơ / mã sai dạng → KHÔNG đụng file của chủ; liệt kê ở `01-People/_Chưa nhận ra.md`.
+Sửa ở bảng bí danh comm-radar (thêm tên đó vào người đúng), hoặc ghi `person_key: none` cho người ngoài comm-radar.
+`/healthz` báo `people.unlinked` (chỉ số đếm).
+
+**Vùng máy quản lý**: mọi đường dẫn có thành phần bắt đầu bằng `_` (vd `01-People/_Chưa nhận ra.md`) do máy chủ tự viết
+lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè).
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
