@@ -25,10 +25,15 @@ EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.UNICODE)
 # (?<![\d.,]): "12.000.000.000 đồng" không thành SĐT (phần "000.000.000" đứng sau dấu chấm)
 PHONE_RE = re.compile(r"(?<![\d.,])(?:\+?84|0)(?:[\s.-]?\d){8,10}(?![\d]|[.,]\d)")
 ID12_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
-ACCOUNT_RE = re.compile(r"(?i)\b(stk|số\s*tài\s*khoản|so\s*tai\s*khoan|tài\s*khoản\s*số|account\s*(?:no|number))"
+ACCOUNT_RE = re.compile(r"(?i)\b(stk|số\s*tài\s*khoản|so\s*tai\s*khoan|tài\s*khoản\s*số|account\s*(?:no|number)"
+                        r"|(?:số\s*|so\s*)?tk(?:\s*số|\s*so)?)"
                         r"(\s*[:：.]?\s*)\d[\d\s.-]{4,24}\d")
 DOB_RE = re.compile(r"(?i)\b(ngày\s*sinh|sinh\s*ngày|sinh\s*nhật|năm\s*sinh|date\s*of\s*birth|dob)"
                     r"(\s*[:：]?\s*)(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{4})")
+# số giấy tờ đứng sau từ khoá (kể cả có dấu cách / chấm, CMND 9 số, hộ chiếu chữ + số)
+DOC_RE = re.compile(r"(?i)\b(cccd|cmnd|căn\s*cước(?:\s*công\s*dân)?|can\s*cuoc|chứng\s*minh(?:\s*nhân\s*dân|\s*thư)?"
+                    r"|hộ\s*chiếu|ho\s*chieu|passport|bhyt|bảo\s*hiểm\s*y\s*tế)(\s*(?:số|so|no\.?|:|：)?\s*)"
+                    r"[A-Za-z]{0,2}\d[\d\s.-]{5,16}\d")
 _B = r"(?<![\w])"   # ranh giới chữ cho tên tiếng Việt (\b của re chạy đúng với Unicode, nhưng cần cả hai phía)
 _E = r"(?![\w])"
 
@@ -59,6 +64,11 @@ def _alternation(items: list[str]) -> re.Pattern | None:
     return re.compile(_B + "(" + "|".join(re.escape(i) for i in items) + ")" + _E, re.IGNORECASE)
 
 
+def _strip_marks(s: str) -> str:
+    out = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
+    return unicodedata.normalize("NFC", out.replace("đ", "d").replace("Đ", "D"))
+
+
 def _digits(s: str) -> str:
     d = re.sub(r"\D", "", s)
     return "0" + d[2:] if d.startswith("84") and len(d) >= 11 else d
@@ -72,6 +82,9 @@ class Masker:
             for n in (*e.names, e.display):
                 if n and len(n) >= 2:
                     names.setdefault(n.lower(), e.alias)
+                    plain = _strip_marks(n)
+                    if plain != n and len(plain.split()) >= 2:      # "Tran Van Hung" gõ không dấu; tên một chữ thì không
+                        names.setdefault(plain.lower(), e.alias)
         self._names = names
         self._name_re = _alternation(list(names))
         self._emails = {m.lower(): e.alias for e in table.entries for m in e.emails}
@@ -95,10 +108,12 @@ class Masker:
         t = KEY_RE.sub(lambda m: self._key(m.group(0)), t)
         t = LINK_RE.sub(lambda m: (m.group(2) or m.group(1)).strip(), t)
         t = EMAIL_RE.sub(lambda m: self._emails.get(m.group(0).lower(), "[EMAIL]"), t)
+        # số có từ khoá (STK, CCCD…) TRƯỚC SĐT: không để SĐT nuốt nửa số rồi lọt phần đuôi
+        t = ACCOUNT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ TÀI KHOẢN]", t)
+        t = DOC_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ GIẤY TỜ]", t)
         t = PHONE_RE.sub(lambda m: self._phones.get(_digits(m.group(0)), "[SĐT]"), t)
         if self._name_re:
             t = self._name_re.sub(lambda m: self._names[m.group(0).lower()], t)
-        t = ACCOUNT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ TÀI KHOẢN]", t)
         t = DOB_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[NGÀY SINH]", t)
         t = ID12_RE.sub("[SỐ GIẤY TỜ]", t)
         return t
@@ -114,6 +129,8 @@ class Masker:
         """Che đệ quy trong dict / list (frontmatter). Khoá nhạy cảm (stk, ngày sinh, cccd, sđt, email…) → nhãn cho cả
         giá trị (kể cả số / ngày YAML); số nguyên khác vẫn qua bộ che như chữ (SĐT, CCCD viết liền)."""
         label = self._sensitive_key(key) if key else None
+        if label and label not in ("[SĐT]", "[EMAIL]") and value not in (None, "", [], {}):
+            return label                                   # stk: {ngan_hang: …, so: …} → che hết
         if isinstance(value, dict):
             return {self.mask(str(k)): self.mask_value(v, str(k)) for k, v in value.items()}
         if isinstance(value, list):

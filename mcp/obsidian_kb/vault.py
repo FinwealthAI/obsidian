@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import fcntl
 import hashlib
+import logging
 import os
 import re
 import secrets
@@ -23,9 +24,14 @@ from typing import Any
 
 import yaml
 
+log = logging.getLogger(__name__)
+
 FOLDERS = ("00-Inbox", "01-People", "02-Meetings", "03-Policies", "99-Templates")
 WRITABLE = ("00-Inbox", "01-People", "02-Meetings", "03-Policies")
 MAX_FILE = 512 * 1024
+# chờ khoá vault ngắn hơn requestTimeoutMs (20 s) của central-brain: hết giờ thì báo bận, KHÔNG ghi muộn sau khi bên gọi
+# đã bỏ cuộc (bên gọi thử lại sẽ thành ghi đôi)
+LOCK_TIMEOUT_S = 12.0
 FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", re.S)
 BAD_NAME = set('/\\:*?"<>|#^[]') | {"\0"}
 
@@ -131,7 +137,9 @@ class Vault:
                 dirnames[:] = [d for d in dirnames if not d.startswith(".") and not os.path.islink(os.path.join(dirpath, d))]
                 for f in filenames:
                     full = os.path.join(dirpath, f)
-                    if f.startswith(".") or not f.endswith(".md") or os.path.islink(full):
+                    # bản xung đột đồng bộ (vd "x.sync-conflict-…md"): không đưa agent đọc / sửa nhầm; chủ xử lý trên Obsidian
+                    if (f.startswith(".") or not f.endswith(".md") or os.path.islink(full)
+                            or ".sync-conflict-" in f or ".conflict" in f.lower()):
                         continue
                     rel = nfc(os.path.relpath(full, self.root).replace(os.sep, "/"))
                     try:
@@ -151,7 +159,7 @@ class Vault:
 
     # ------------------------------------------------------------------ ghi
     @contextmanager
-    def locked(self, timeout_s: float = 30.0):
+    def locked(self, timeout_s: float = LOCK_TIMEOUT_S):
         self.lock_file.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self.lock_file, os.O_RDWR | os.O_CREAT, 0o600)
         try:
@@ -184,7 +192,10 @@ class Vault:
                 data = p.read_bytes()
                 if (require_version or expect_version) and expect_version != version_of(data):
                     raise Conflict("ghi chú đã đổi từ lần đọc trước (chủ vừa sửa?) — đọc lại rồi làm lại")
-                current = data.decode("utf-8")
+                try:
+                    current = data.decode("utf-8")
+                except UnicodeDecodeError:
+                    raise VaultError("ghi chú không phải UTF-8 hợp lệ: sửa trên Obsidian") from None
             new = change(current)
             out = new.encode("utf-8")
             if len(out) > MAX_FILE:
@@ -220,8 +231,12 @@ class Vault:
         base = ["git", f"--git-dir={self.git_dir}", f"--work-tree={self.root}", "-c", "core.quotepath=off",
                 "-c", "user.name=obsidian-kb", "-c", "user.email=obsidian-kb@localhost"]
         disk_rel = os.path.relpath(self._locate(rel), self.root)
-        subprocess.run([*base, "add", "--", disk_rel], check=True, capture_output=True, timeout=30)
-        diff = subprocess.run([*base, "diff", "--cached", "--quiet", "--", disk_rel], capture_output=True, timeout=30)
-        if diff.returncode:
-            subprocess.run([*base, "commit", "-q", "-m", message, "--", disk_rel], check=True, capture_output=True,
-                           timeout=30)
+        try:
+            subprocess.run([*base, "add", "--", disk_rel], check=True, capture_output=True, timeout=30)
+            diff = subprocess.run([*base, "diff", "--cached", "--quiet", "--", disk_rel], capture_output=True, timeout=30)
+            if diff.returncode:
+                subprocess.run([*base, "commit", "-q", "-m", message, "--", disk_rel], check=True, capture_output=True,
+                               timeout=30)
+        except (subprocess.SubprocessError, OSError) as exc:
+            # file ĐÃ ghi xong: báo lỗi thì agent thử lại → ghi đôi. Timer chụp 5 phút sẽ commit sau. Log không ghi tên file.
+            log.warning("git commit sau khi ghi thất bại (%s) — để timer chụp commit", type(exc).__name__)

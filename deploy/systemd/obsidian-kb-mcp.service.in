@@ -11,6 +11,7 @@ ExecStart=@ROOT@/mcp/.venv/bin/python -I -m obsidian_kb.server
 Environment=KB_ENV_FILE=@ROOT@/.env
 Restart=on-failure
 RestartSec=5
+MemoryMax=512M
 NoNewPrivileges=yes
 UMask=0077
 

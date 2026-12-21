@@ -10,11 +10,14 @@ command -v rclone >/dev/null || die "chưa cài rclone (sudo apt install rclone)
 
 # Phục vụ thư mục CHA: Remotely Save ghi vào <gốc>/<tên vault trên iPhone> = $VAULT_DIR khi vault iPhone tên "$VAULT_NAME".
 # --local-unicode-normalization: tên file NFD từ iOS → NFC trên đĩa (không thành hai file trông giống nhau).
+# data.json của Remotely Save chứa mật khẩu WebDAV dạng trần: không nhận lên máy chủ dù lỡ bật "Sync config dir".
+# Log NOTICE chỉ vào journal của user trên máy này; lỗi file có thể in tên file.
 exec rclone serve webdav "$DAV_ROOT" \
   --local-unicode-normalization \
   --addr "127.0.0.1:$WEBDAV_PORT" \
   --htpasswd "$HTPASSWD_FILE" \
   --realm obsidian-kb \
   --exclude "/*/.trash/**" \
-  --dir-cache-time 5s \
+  --exclude "/*/.obsidian/plugins/remotely-save/data.json" \
+  --dir-cache-time 2s \
   --log-level NOTICE

@@ -9,6 +9,7 @@ Type=simple
 ExecStart=@ROOT@/deploy/webdav.sh
 Restart=on-failure
 RestartSec=5
+MemoryMax=512M
 NoNewPrivileges=yes
 UMask=0077
 

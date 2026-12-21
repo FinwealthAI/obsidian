@@ -15,6 +15,14 @@ chmod +x "$ROOT"/deploy/*.sh
 systemctl --user daemon-reload
 echo "đã chép unit vào $dest"
 
+if [ "$(loginctl show-user "$USER" -p Linger --value 2>/dev/null || true)" != "yes" ]; then
+  echo "CẢNH BÁO: chưa bật linger — dịch vụ sẽ dừng khi đăng xuất. Chạy: sudo loginctl enable-linger $USER"
+fi
+# .env giữ token: chỉ chủ đọc được (kiểm quyền, không đọc nội dung)
+if [ -f "$ENV_FILE" ] && [ "$(stat -c %a "$ENV_FILE")" != "600" ]; then
+  chmod 600 "$ENV_FILE" && echo "đã đặt quyền 600 cho $ENV_FILE"
+fi
+
 [ "${1-}" = "--no-start" ] && exit 0
 
 systemctl --user enable --now obsidian-kb-snapshot.timer

@@ -169,3 +169,18 @@ def test_update_person_note_exact_heading_and_string_aliases(ctx, write):
     assert yaml.safe_load(raw.split("---")[1])["aliases"] == ["Lan cũ", "chị Lan"]
     assert "## Ghi chú thêm\n\nđừng đụng\n\n### Ghi chú\n\ncon\n" in raw
     assert raw.rstrip().endswith("dòng mới") and "\n## Ghi chú\n" in raw
+
+
+def test_long_policy_read_is_flagged_and_not_overwritable(ctx, read, write):
+    _put(ctx, "03-Policies/Dài.md", "# Dài\n\n" + ("Bước làm việc. " * 2500) + "\nĐUÔI QUAN TRỌNG\n")
+    r = read("read_note", path="03-Policies/Dài.md")
+    assert r["truncated"] is True and r["total_chars"] > 30000 and "ĐUÔI" not in r["text"]
+    w = write("upsert_policy", title="Dài", content="ngắn", change_note="x", version=r["version"])
+    assert w["ok"] is False and "Obsidian" in w["error"]
+    assert "ĐUÔI QUAN TRỌNG" in (ctx.vault.root / "03-Policies/Dài.md").read_text()
+
+
+def test_update_person_note_warns_on_duplicate_profiles(ctx, write, notes):
+    _put(ctx, f"01-People/{KEY_HUNG}.md", f"---\nperson_key: {KEY_HUNG}\n---\n# anh Hùng Mẫu\n\n## Ghi chú\n\n")
+    out = write("update_person_note", person="NG-HUNGA", section="Ghi chú", text="thêm")
+    assert out["ok"] and "2 hồ sơ" in out["warning"] and "Hùng" not in out["warning"]

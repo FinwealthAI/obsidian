@@ -172,20 +172,14 @@ class Index:
         return [(r, self._context(r["body"], first)) for r in rows]
 
     @staticmethod
-    def _context(body: str, needles: list[str], max_len: int = 2000) -> str:
-        """Cả DÒNG chứa chỗ khớp đầu tiên (body đã NFC nên chỉ số bỏ dấu khớp bản gốc). Dòng quá dài: cắt ở khoảng
-        trắng quanh chỗ khớp — bên gọi che xong mới cắt tiếp về độ dài hiển thị."""
+    def _context(body: str, needles: list[str]) -> str:
+        """Cả DÒNG chứa chỗ khớp đầu tiên (body đã NFC nên chỉ số bỏ dấu khớp bản gốc), KHÔNG cắt: cắt trước khi che có
+        thể xẻ đôi một tên nhiều chữ ở mép rồi để lọt nửa tên. Bên gọi che cả dòng rồi mới cắt về độ dài hiển thị."""
         folded = fold(body)
         pos = min((i for i in (folded.find(n) for n in needles) if i >= 0), default=0)
         start = body.rfind("\n", 0, pos) + 1
         end = body.find("\n", pos)
-        end = len(body) if end == -1 else end
-        if end - start > max_len:
-            lo = body.rfind(" ", start, max(start, pos - max_len // 3))
-            start = lo + 1 if lo != -1 else start
-            hi = body.find(" ", min(end, start + max_len))
-            end = hi if hi != -1 else end
-        return body[start:end]
+        return body[start:] if end == -1 else body[start:end]
 
     def people_notes(self, key: str) -> list[sqlite3.Row]:
         return self._all("SELECT * FROM notes WHERE folder = '01-People' AND person_key = ? ORDER BY path", (key,))

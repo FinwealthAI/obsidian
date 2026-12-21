@@ -167,3 +167,59 @@ def test_create_never_leaves_empty_or_tmp_file(ctx, monkeypatch):
     with pytest.raises(OSError):
         ctx.vault.edit("03-Policies/C.md", lambda cur: "mới\n", create_only=True)
     assert sorted(p.name for p in (ctx.vault.root / "03-Policies").iterdir()) == [".keep", "B.md"]
+
+
+def test_mask_more_pii_forms(m):
+    t = m.mask("CCCD 001 090 012 345, CMND: 123456789, hộ chiếu C1234567, số TK 0123456789, TK: 1903 1234 5678")
+    assert t.count("[SỐ GIẤY TỜ]") == 3 and t.count("[SỐ TÀI KHOẢN]") == 2
+    assert not any(d in t for d in ("012 345", "123456789", "1234567", "0123456789", "5678"))
+    assert m.mask("Họp 2 tiếng, TK 2026, giá 12.000.000 đồng") == "Họp 2 tiếng, TK 2026, giá 12.000.000 đồng"
+
+
+def test_mask_unaccented_full_name_only(m):
+    assert m.mask("Gặp Tran Van Hung và tran van hung") == "Gặp NG-HUNGA và NG-HUNGA"
+    assert m.mask("Hung thịnh, lan toả") == "Hung thịnh, lan toả"          # một chữ không dấu: không đoán
+
+
+def test_mask_value_nested_sensitive(m):
+    out = m.mask_value({"stk": {"ngan_hang": "VCB", "so": "12345678"}, "giấy tờ": ["001090012345"],
+                        "liên hệ": {"sđt": ["0912 345 678"]}})
+    assert out["stk"] == "[SỐ TÀI KHOẢN]" and out["giấy tờ"] == "[SỐ GIẤY TỜ]"
+    assert out["liên hệ"] == {"sđt": ["NG-HUNGA"]}
+
+
+def test_lock_busy_reports_quickly(ctx):
+    import fcntl
+    import time
+
+    import obsidian_kb.vault as vmod
+    assert vmod.LOCK_TIMEOUT_S < 20                     # ngắn hơn requestTimeoutMs của central-brain
+    ctx.vault.lock_file.parent.mkdir(parents=True, exist_ok=True)
+    holder = os.open(ctx.vault.lock_file, os.O_RDWR | os.O_CREAT, 0o600)   # như snapshot.sh / backup.sh đang giữ
+    try:
+        fcntl.flock(holder, fcntl.LOCK_EX)
+        t0 = time.monotonic()
+        with pytest.raises(VaultError, match="bận"):
+            with ctx.vault.locked(timeout_s=0.3):
+                pass
+        assert time.monotonic() - t0 < 2
+    finally:
+        os.close(holder)
+
+
+def test_sync_conflict_copies_hidden(ctx):
+    for name in ("A.md", "A.sync-conflict-20261221-1.md", "B.conflict.md"):
+        (ctx.vault.root / "03-Policies" / name).write_text("# x\n")
+    assert sorted(rel for rel, _ in ctx.vault.iter_notes() if rel.startswith("03-")) == ["03-Policies/A.md"]
+
+
+def test_edit_non_utf8_is_clean_error(ctx):
+    (ctx.vault.root / "03-Policies/Hỏng.md").write_bytes(b"# x\n\xff\xfe\n")
+    with pytest.raises(VaultError, match="UTF-8"):
+        ctx.vault.edit("03-Policies/Hỏng.md", lambda cur: "y")
+
+
+def test_git_failure_after_write_still_ok(ctx):
+    (ctx.vault.git_dir / "index.lock").write_text("")   # git kẹt
+    rel, _ = ctx.vault.edit("03-Policies/G.md", lambda cur: "mới\n", create_only=True, message="t")
+    assert (ctx.vault.root / "03-Policies/G.md").read_text() == "mới\n"

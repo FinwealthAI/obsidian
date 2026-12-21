@@ -17,6 +17,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 
+import anyio
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
@@ -93,6 +94,9 @@ def _guard(fn):
         except VaultError as exc:
             return {"ok": False, "error": str(exc)}
     return run
+
+
+READ_LIMIT = 30000   # read_note trả tối đa chừng này ký tự (đã che)
 
 
 def _clip(text: str, limit: int) -> str:
@@ -224,8 +228,13 @@ def build_read(ctx: Ctx) -> MCPServer:
         rel = _resolve(ctx, m, path)
         text, version = ctx.vault.read(rel)
         fm, body = split_frontmatter(text)
-        return {"note": DATA_NOTE, "path": m.mask(rel), "version": version, "frontmatter": m.mask_value(fm),
-                "text": _clip(m.mask(body), 30000)}
+        masked = m.mask(body)
+        out = {"note": DATA_NOTE, "path": m.mask(rel), "version": version, "frontmatter": m.mask_value(fm),
+               "text": _clip(masked, READ_LIMIT)}
+        if len(masked) > READ_LIMIT:     # agent KHÔNG được dùng bản cắt để ghi đè (upsert_policy cũng từ chối)
+            out.update(truncated=True, total_chars=len(masked),
+                       warning="ghi chú dài, chỉ trả phần đầu: không sửa bằng upsert_policy — chủ sửa trên Obsidian")
+        return out
 
     @mcp.tool(annotations=READ_ONLY)
     @_guard
@@ -365,6 +374,9 @@ def build_write(ctx: Ctx) -> MCPServer:
             history = ""
             if HISTORY in body:
                 history = body.split(HISTORY, 1)[1].strip()
+            if len(m.mask(body.split(HISTORY)[0])) > READ_LIMIT:
+                # read_note chỉ trả phần đầu bản này: content agent gửi thiếu phần sau → ghi đè mất dữ liệu
+                raise VaultError(f"quy trình dài hơn {READ_LIMIT} ký tự: không sửa qua agent, chủ sửa trên Obsidian")
             fm = {**fm, "status": status, "updated": today}
             fm.setdefault("effective", today)
             fm.setdefault("tags", [])
@@ -435,7 +447,11 @@ def build_write(ctx: Ctx) -> MCPServer:
 
         rel, ver = ctx.vault.edit(rel, change, expect_version=version, require_version=(mode == "replace"),
                                   message="mcp: update_person_note")
-        return done(m, "update_person_note", rel, ver)
+        out = done(m, "update_person_note", rel, ver)
+        if len(rows) > 1:   # hai hồ sơ cho cùng người (gộp mã ở comm-radar): đã ghi vào hồ sơ đầu, nhắc chủ gộp tay
+            out["warning"] = (f"người này có {len(rows)} hồ sơ ({', '.join(m.mask(r['path']) for r in rows)}): "
+                              "đã ghi vào hồ sơ đầu; nhắc chủ gộp trên Obsidian")
+        return out
 
     return mcp
 
@@ -474,11 +490,13 @@ def create_app(ctx: Ctx):
     router = Router(read_mcp.streamable_http_app(**kw), s.read_token, write_mcp.streamable_http_app(**kw), s.write_token)
 
     async def healthz(_request):
-        try:
-            ctx.aliases.table()
-            table = True
-        except AliasUnavailable:
-            table = False
+        def probe() -> bool:
+            try:
+                ctx.aliases.table()
+                return True
+            except AliasUnavailable:
+                return False
+        table = await anyio.to_thread.run_sync(probe)   # table() có thể gọi comm-radar (tới 2 s): không chặn event loop
         return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir()})
 
     @asynccontextmanager
