@@ -21,7 +21,7 @@ from .vault import Vault, split_frontmatter
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
-  path TEXT PRIMARY KEY, mtime REAL, size INTEGER, folder TEXT, title TEXT, fm TEXT, person_key TEXT, body TEXT
+  path TEXT PRIMARY KEY, mtime REAL, ctime REAL, size INTEGER, folder TEXT, title TEXT, fm TEXT, person_key TEXT, body TEXT
 );
 CREATE VIRTUAL TABLE IF NOT EXISTS fts USING fts5(path UNINDEXED, title_norm, body_norm, tokenize='unicode61');
 """
@@ -40,6 +40,26 @@ def fold(text: str) -> str:
     return "".join(fold_char(c) for c in unicodedata.normalize("NFC", text or ""))
 
 
+def _term(text: str) -> str:
+    """Cụm tìm → chuỗi FTS5 an toàn: bỏ dấu, bỏ dấu câu (\"-\", \"/\", ngoặc kép làm lỗi cú pháp / không khớp)."""
+    return " ".join(re.sub(r"[^\w]+", " ", fold(text)).split())
+
+
+def window(text: str, groups: list[list[str]], width: int) -> str:
+    """Cắt `text` (ĐÃ che) còn ≤ width ký tự quanh chỗ khớp đầu tiên, chỉ cắt ở khoảng trắng."""
+    if len(text) <= width:
+        return text
+    folded = fold(text)
+    terms = [t for g in groups for t in (_term(p) for p in g) if t]
+    pos = min((i for i in (folded.find(t) for t in terms) if i >= 0), default=0)
+    start = 0 if pos < width // 3 else text.rfind(" ", 0, pos - width // 3) + 1
+    end = start + width - 2
+    if end < len(text):
+        sp = text.rfind(" ", start, end)
+        end = sp if sp > pos else end
+    return ("…" if start else "") + text[start:end].strip() + ("…" if end < len(text) else "")
+
+
 def title_of(rel: str, fm: dict[str, Any], body: str) -> str:
     m = re.search(r"^#\s+(.+)$", body, re.M)
     return (m.group(1).strip() if m else "") or Path(rel).stem
@@ -53,7 +73,7 @@ class Index:
     def __init__(self, vault: Vault, db_path: Path | str, *, min_interval_s: float = 2.0):
         self.vault = vault
         self.min_interval_s = min_interval_s
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()   # MỘT kết nối SQLite dùng chung các luồng: mọi truy vấn qua khoá này
         self._last = 0.0
         if str(db_path) != ":memory:":
             Path(db_path).parent.mkdir(parents=True, exist_ok=True)
@@ -61,6 +81,9 @@ class Index:
                 os.close(os.open(db_path, os.O_WRONLY | os.O_CREAT, 0o600))
         self.db = sqlite3.connect(str(db_path), check_same_thread=False)
         self.db.row_factory = sqlite3.Row
+        cols = {r[1] for r in self.db.execute("PRAGMA table_info(notes)")}
+        if cols and "ctime" not in cols:   # chỉ mục bản cũ: dựng lại (chỉ là bản dẫn xuất từ file)
+            self.db.executescript("DROP TABLE IF EXISTS notes; DROP TABLE IF EXISTS fts;")
         self.db.executescript(SCHEMA)
 
     def refresh(self, *, force: bool = False) -> int:
@@ -70,18 +93,20 @@ class Index:
             if not force and now - self._last < self.min_interval_s:
                 return 0
             self._last = now
-            known = {r["path"]: (r["mtime"], r["size"]) for r in self.db.execute("SELECT path, mtime, size FROM notes")}
+            # ctime: WebDAV có thể giữ mtime cũ khi sửa cùng độ dài; kernel luôn đổi ctime
+            known = {r["path"]: (r["mtime"], r["ctime"], r["size"])
+                     for r in self.db.execute("SELECT path, mtime, ctime, size FROM notes")}
             seen: set[str] = set()
             changed = 0
             for rel, st in self.vault.iter_notes():
                 seen.add(rel)
-                if known.get(rel) == (st.st_mtime, st.st_size):
+                if known.get(rel) == (st.st_mtime, st.st_ctime, st.st_size):
                     continue
                 try:
                     text, _ = self.vault.read(rel)
                 except (ValueError, OSError):
                     continue
-                self._put(rel, st.st_mtime, st.st_size, text)
+                self._put(rel, st.st_mtime, st.st_ctime, st.st_size, text)
                 changed += 1
             for rel in set(known) - seen:
                 self.db.execute("DELETE FROM notes WHERE path = ?", (rel,))
@@ -90,23 +115,28 @@ class Index:
             self.db.commit()
             return changed
 
-    def _put(self, rel: str, mtime: float, size: int, text: str) -> None:
-        fm, body = split_frontmatter(text)
+    def _put(self, rel: str, mtime: float, ctime: float, size: int, text: str) -> None:
+        fm, body = split_frontmatter(unicodedata.normalize("NFC", text))
         title = title_of(rel, fm, body)
         key = str(fm.get("person_key") or "").strip()
         key = key if PERSON_KEY_RE.match(key) else ""
-        self.db.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?,?,?)",
-                        (rel, mtime, size, rel.split("/")[0], title, _fm_json(fm), key, body))
+        self.db.execute("INSERT OR REPLACE INTO notes VALUES (?,?,?,?,?,?,?,?,?)",
+                        (rel, mtime, ctime, size, rel.split("/")[0], title, _fm_json(fm), key, body))
         self.db.execute("DELETE FROM fts WHERE path = ?", (rel,))
         self.db.execute("INSERT INTO fts (path, title_norm, body_norm) VALUES (?,?,?)",
                         (rel, fold(title + " " + Path(rel).stem), fold(body)))
 
     # ------------------------------------------------------------------ truy vấn
+    def _all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
+        with self._lock:
+            return list(self.db.execute(sql, args))
+
     def note(self, rel: str) -> sqlite3.Row | None:
-        return self.db.execute("SELECT * FROM notes WHERE path = ?", (rel,)).fetchone()
+        rows = self._all("SELECT * FROM notes WHERE path = ?", (rel,))
+        return rows[0] if rows else None
 
     def all_paths(self) -> list[str]:
-        return [r["path"] for r in self.db.execute("SELECT path FROM notes")]
+        return [r["path"] for r in self._all("SELECT path FROM notes")]
 
     def recent(self, folder: str | None, since: float | None, limit: int) -> list[sqlite3.Row]:
         sql, args = "SELECT * FROM notes WHERE 1=1", []
@@ -117,13 +147,15 @@ class Index:
             sql += " AND mtime >= ?"
             args.append(since)
         sql += " ORDER BY mtime DESC LIMIT ?"
-        return list(self.db.execute(sql, (*args, limit)))
+        return self._all(sql, (*args, limit))
 
     def search(self, groups: list[list[str]], folder: str | None, limit: int) -> list[tuple[sqlite3.Row, str]]:
-        """groups: mỗi nhóm là các cụm thay thế nhau (OR), giữa các nhóm là AND. Trả (dòng, đoạn trích gốc)."""
+        """groups: mỗi nhóm là các cụm thay thế nhau (OR), giữa các nhóm là AND. Trả (dòng, ĐOẠN GỐC chứa chỗ khớp —
+        cả dòng, CHƯA che: bên gọi che rồi mới cắt, để không cắt giữa tên / số)."""
         clauses = []
         for g in groups:
-            phrases = ['"' + fold(p).replace('"', " ").strip() + '"' for p in g if fold(p).strip()]
+            terms = [_term(p) for p in g]
+            phrases = ['"' + t + '"' for t in terms if t]
             if phrases:
                 clauses.append("(" + " OR ".join(phrases) + ")")
         if not clauses:
@@ -133,23 +165,30 @@ class Index:
                + (" AND n.folder = ?" if folder else "") + " ORDER BY bm25(fts, 0, 5.0, 1.0) LIMIT ?")
         args = (q, folder, limit) if folder else (q, limit)
         try:
-            rows = list(self.db.execute(sql, args))
+            rows = self._all(sql, args)
         except sqlite3.OperationalError:
             return []
-        first = [fold(p) for g in groups for p in g if fold(p).strip()]
-        return [(r, self._snippet(r["body"], first)) for r in rows]
+        first = [t for g in groups for t in (_term(p) for p in g) if t]
+        return [(r, self._context(r["body"], first)) for r in rows]
 
     @staticmethod
-    def _snippet(body: str, needles: list[str], width: int = 160) -> str:
+    def _context(body: str, needles: list[str], max_len: int = 2000) -> str:
+        """Cả DÒNG chứa chỗ khớp đầu tiên (body đã NFC nên chỉ số bỏ dấu khớp bản gốc). Dòng quá dài: cắt ở khoảng
+        trắng quanh chỗ khớp — bên gọi che xong mới cắt tiếp về độ dài hiển thị."""
         folded = fold(body)
-        pos = min((i for i in (folded.find(n.strip()) for n in needles) if i >= 0), default=0)
-        start = max(0, pos - width // 3)
-        text = body[start:start + width]
-        return ("…" if start else "") + " ".join(text.split()) + ("…" if start + width < len(body) else "")
+        pos = min((i for i in (folded.find(n) for n in needles) if i >= 0), default=0)
+        start = body.rfind("\n", 0, pos) + 1
+        end = body.find("\n", pos)
+        end = len(body) if end == -1 else end
+        if end - start > max_len:
+            lo = body.rfind(" ", start, max(start, pos - max_len // 3))
+            start = lo + 1 if lo != -1 else start
+            hi = body.find(" ", min(end, start + max_len))
+            end = hi if hi != -1 else end
+        return body[start:end]
 
     def people_notes(self, key: str) -> list[sqlite3.Row]:
-        return list(self.db.execute("SELECT * FROM notes WHERE folder = '01-People' AND person_key = ? ORDER BY path",
-                                    (key,)))
+        return self._all("SELECT * FROM notes WHERE folder = '01-People' AND person_key = ? ORDER BY path", (key,))
 
     def person_stem(self, key: str) -> str | None:
         """Tên file (không .md) của hồ sơ người có person_key này — để viết wikilink."""
@@ -160,7 +199,7 @@ class Index:
         """Biên bản có người này: attendees chứa mã người, hoặc thân nhắc tên (trong bảng bí danh)."""
         out = []
         folded = [fold(n) for n in names if len(n) >= 2]
-        for r in self.db.execute("SELECT * FROM notes WHERE folder = '02-Meetings' ORDER BY path DESC"):
+        for r in self._all("SELECT * FROM notes WHERE folder = '02-Meetings' ORDER BY path DESC"):
             fm = json.loads(r["fm"] or "{}")
             att = fm.get("attendees") if isinstance(fm.get("attendees"), list) else []
             hit = any(str(a).strip() in keys for a in att) or any(k in (r["body"] or "") for k in keys)

@@ -12,6 +12,8 @@ from __future__ import annotations
 import fcntl
 import hashlib
 import os
+import re
+import secrets
 import subprocess
 import unicodedata
 from collections.abc import Callable, Iterator
@@ -24,6 +26,7 @@ import yaml
 FOLDERS = ("00-Inbox", "01-People", "02-Meetings", "03-Policies", "99-Templates")
 WRITABLE = ("00-Inbox", "01-People", "02-Meetings", "03-Policies")
 MAX_FILE = 512 * 1024
+FRONTMATTER_RE = re.compile(r"\A---[ \t]*\r?\n(?:(.*?)\r?\n)?---[ \t]*(?:\r?\n|\Z)", re.S)
 BAD_NAME = set('/\\:*?"<>|#^[]') | {"\0"}
 
 
@@ -54,18 +57,14 @@ def safe_filename(title: str, max_len: int = 100) -> str:
 
 def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     """'---\\nyaml\\n---\\nthân' → (dict, thân). YAML lỗi → ({}, nguyên văn)."""
-    if text.startswith("---\n"):
-        end = text.find("\n---", 4)
-        if end != -1:
-            raw = text[4:end]
-            rest = text[end + 4:]
-            rest = rest[1:] if rest.startswith("\n") else rest
-            try:
-                data = yaml.safe_load(raw) or {}
-                if isinstance(data, dict):
-                    return data, rest
-            except yaml.YAMLError:
-                pass
+    m = FRONTMATTER_RE.match(text)
+    if m:
+        try:
+            data = yaml.safe_load(m.group(1) or "") or {}
+            if isinstance(data, dict):
+                return data, text[m.end():]
+        except yaml.YAMLError:
+            pass
     return {}, text
 
 
@@ -198,22 +197,22 @@ class Vault:
         p.parent.mkdir(parents=True, exist_ok=True)
         if os.path.islink(p.parent):
             raise VaultError("đường dẫn không hợp lệ (symlink)")
-        if create:
-            fd = os.open(p, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)   # chiếm chỗ: tranh chấp thì lỗi, không đè
-            os.close(fd)
-        tmp = p.with_name(f".{p.name}.{os.getpid()}.tmp")
+        tmp = p.with_name(f".{p.name}.{secrets.token_hex(6)}.tmp")
         try:
             fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             with os.fdopen(fd, "wb") as fh:
                 fh.write(data)
                 fh.flush()
                 os.fsync(fh.fileno())
-            os.replace(tmp, p)
-        except BaseException:
+            if create:
+                try:
+                    os.link(tmp, p)        # tạo mới nguyên tử, KHÔNG đè (không có lúc file rỗng cho WebDAV thấy)
+                except FileExistsError:
+                    raise Conflict("đã có ghi chú cùng tên") from None
+            else:
+                os.replace(tmp, p)
+        finally:
             tmp.unlink(missing_ok=True)
-            if create and p.exists() and p.stat().st_size == 0:
-                p.unlink(missing_ok=True)
-            raise
 
     def _commit(self, rel: str, message: str) -> None:
         if not self.git_dir or not self.git_dir.is_dir():

@@ -122,3 +122,50 @@ def test_write_rejected_without_alias_table(ctx, write):
     ctx.aliases = FakeAliases(None)
     assert write("append_inbox", text="x")["ok"] is False
     assert not list((ctx.vault.root / "00-Inbox").glob("2*.md"))
+
+
+def test_snippet_masked_before_clipping(ctx, read):
+    _put(ctx, "02-Meetings/2026-12-02 Dài.md", "# Dài\n\n" + "chữ " * 60 + "Trần Văn Hùng chốt trái phiếu " + "đuôi " * 80)
+    hit = read("search_notes", query="trái phiếu")
+    snip = hit["notes"][0]["snippet"]
+    assert "NG-HUNGA chốt trái phiếu" in snip and "Hùng" not in snip and "ần V" not in snip and len(snip) <= 240
+
+
+@pytest.mark.parametrize("q", ['"trái phiếu', "trái-phiếu", "hoàn/ứng (5", "  ", "*", "NEAR(a b)"])
+def test_search_odd_punctuation_never_errors(read, notes, q):
+    out = read("search_notes", query=q)
+    assert "error" not in out or out["ok"] is False
+
+
+def test_index_sees_edit_with_same_size_and_mtime(ctx, read, notes):
+    import os
+    p = ctx.vault.root / "03-Policies/Quy trình hoàn ứng.md"
+    assert read("search_notes", query="5 ngày")["count"] == 1
+    st = p.stat()
+    p.write_text(p.read_text().replace("5 ngày", "7 ngày"))
+    os.utime(p, ns=(st.st_atime_ns, st.st_mtime_ns))            # WebDAV giữ mtime cũ, cùng kích thước
+    assert read("search_notes", query="7 ngày")["count"] == 1
+
+
+def test_meeting_title_and_h1_have_no_wikilink(ctx, write, notes):
+    out = write("create_meeting_note", title="Họp với NG-HUNGA", day="2026-12-22", attendees=["NG-HUNGA"])
+    assert out["ok"]
+    raw = (ctx.vault.root / "02-Meetings/2026-12-22 Họp với anh Hùng Mẫu.md").read_text()
+    assert "# Họp với anh Hùng Mẫu\n" in raw and "[[" not in raw.split("\n# ", 1)[1].splitlines()[0]
+
+
+def test_bad_day_is_clean_error(write):
+    out = write("create_meeting_note", title="Họp", day="31/02/2026")
+    assert out["ok"] is False and "ngày" in out["error"]
+
+
+def test_update_person_note_exact_heading_and_string_aliases(ctx, write):
+    _put(ctx, "01-People/ng-0f0e0d0c0b0a.md", "---\nperson_key: ng-0f0e0d0c0b0a\naliases: Lan cũ\n---\n# chị Lan\n\n"
+         "## Ghi chú thêm\n\nđừng đụng\n\n### Ghi chú\n\ncon\n")
+    out = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="dòng mới")
+    assert out["ok"]
+    raw = (ctx.vault.root / "01-People/ng-0f0e0d0c0b0a.md").read_text()
+    import yaml
+    assert yaml.safe_load(raw.split("---")[1])["aliases"] == ["Lan cũ", "chị Lan"]
+    assert "## Ghi chú thêm\n\nđừng đụng\n\n### Ghi chú\n\ncon\n" in raw
+    assert raw.rstrip().endswith("dòng mới") and "\n## Ghi chú\n" in raw

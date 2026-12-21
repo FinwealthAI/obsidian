@@ -26,7 +26,7 @@ from starlette.routing import Route
 
 from .aliases import AliasUnavailable, SharedAliases
 from .config import Settings
-from .index import Index
+from .index import Index, window
 from .masking import Masker
 from .vault import Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
 
@@ -103,12 +103,15 @@ def _parse_day(raw: str, today: date) -> date:
     raw = (raw or "").strip()
     if not raw:
         return today
-    m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", raw) or None
-    if m:
-        return date(int(m[1]), int(m[2]), int(m[3]))
-    m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", raw)
-    if m:
-        return date(int(m[3]), int(m[2]), int(m[1]))
+    try:
+        m = re.fullmatch(r"(\d{4})-(\d{1,2})-(\d{1,2})", raw)
+        if m:
+            return date(int(m[1]), int(m[2]), int(m[3]))
+        m = re.fullmatch(r"(\d{1,2})[/.-](\d{1,2})[/.-](\d{4})", raw)
+        if m:
+            return date(int(m[3]), int(m[2]), int(m[1]))
+    except ValueError:
+        pass
     raise VaultError("ngày không hợp lệ (vd 2026-12-21 hoặc 21/12/2026)")
 
 
@@ -202,8 +205,11 @@ def build_read(ctx: Ctx) -> MCPServer:
             return {"ok": False, "error": "query trống"}
         m = ctx.masker()
         ctx.index.refresh()
-        hits = ctx.index.search(_search_groups(m, query), folder, max(1, min(limit, 30)))
-        items = [{**_row_view(m, r, ctx.settings.tz), "snippet": m.mask(snip)} for r, snip in hits]
+        groups = _search_groups(m, query)
+        hits = ctx.index.search(groups, folder, max(1, min(limit, 30)))
+        # che CẢ dòng trước, rồi mới cắt quanh chỗ khớp (ở khoảng trắng) → không bao giờ cắt đôi tên / số
+        items = [{**_row_view(m, r, ctx.settings.tz), "snippet": window(" ".join(m.mask(line).split()), groups, 240)}
+                 for r, line in hits]
         return {"note": DATA_NOTE, "count": len(items), "notes": items}
 
     @mcp.tool(annotations=READ_ONLY)
@@ -317,7 +323,7 @@ def build_write(ctx: Ctx) -> MCPServer:
             if e is not None and e.key:
                 keys.append(m.table.current_key(e.key))
             shown.append(w(a))
-        clean_title = safe_filename(w(title))
+        clean_title = safe_filename(m.unmask(title))        # tên file / H1: tên thường gọi, KHÔNG wikilink
         fm = {"date": d.isoformat(), "type": kind, "attendees": keys, "tags": []}
         body = [f"# {clean_title}", ""]
         if shown:
@@ -349,7 +355,7 @@ def build_write(ctx: Ctx) -> MCPServer:
             return {"ok": False, "error": f"thiếu nội dung / ghi chú thay đổi, hoặc quá {MAX_TEXT} ký tự"}
         m = ctx.masker()
         w = writer(m)
-        name = safe_filename(w(title))
+        name = safe_filename(m.unmask(title))
         today = ctx.today().isoformat()
         new_body = w(content).split(HISTORY)[0].strip()
         note = " ".join(w(change_note).split())[:300]
@@ -407,12 +413,17 @@ def build_write(ctx: Ctx) -> MCPServer:
             else:
                 fm, body = split_frontmatter(cur)
                 fm = {**fm, "updated": today}
-                if e.label not in (fm.get("aliases") or []):
-                    fm["aliases"] = [*(fm.get("aliases") or []), e.label]
+                aliases = fm.get("aliases")
+                aliases = [aliases] if isinstance(aliases, str) else list(aliases or [])
+                if e.label not in aliases:
+                    aliases.append(e.label)
+                fm["aliases"] = aliases
             head = f"## {section}"
-            if head not in body:
+            found = re.search(rf"^{re.escape(head)}[ \t]*$", body, re.M)     # đúng dòng tiêu đề, không "### …", "… thêm"
+            if not found:
                 body = body.rstrip() + f"\n\n{head}\n\n"
-            before, after = body.split(head, 1)
+                found = re.search(rf"^{re.escape(head)}[ \t]*$", body, re.M)
+            before, after = body[:found.start()], body[found.end():]
             nxt = re.search(r"^## ", after, re.M)
             sect, rest = (after[:nxt.start()], after[nxt.start():]) if nxt else (after, "")
             if mode == "replace":

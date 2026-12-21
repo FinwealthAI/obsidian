@@ -33,6 +33,21 @@ _B = r"(?<![\w])"   # ranh giới chữ cho tên tiếng Việt (\b của re ch�
 _E = r"(?![\w])"
 
 
+# khoá frontmatter nhạy cảm (đã bỏ dấu, chữ thường, _ thay khoảng trắng / gạch) → nhãn thay CẢ giá trị
+SENSITIVE_KEYS = [
+    ("[SỐ TÀI KHOẢN]", re.compile(r"(^|_)(stk|so_tai_khoan|tai_khoan|account|bank_account|iban)($|_)")),
+    ("[NGÀY SINH]", re.compile(r"birth|(^|_)(dob|ngay_sinh|nam_sinh|sinh_nhat|ns)($|_)")),
+    ("[SỐ GIẤY TỜ]", re.compile(r"(^|_)(cccd|cmnd|can_cuoc|passport|ho_chieu|giay_to|id_number|bhyt|ma_benh_nhan)($|_)")),
+    ("[SĐT]", re.compile(r"(^|_)(sdt|so_dien_thoai|dien_thoai|phone|tel|mobile|zalo)($|_)")),
+    ("[EMAIL]", re.compile(r"(^|_)(email|e_mail|mail|gmail)($|_)")),
+]
+
+
+def _fold_key(key: str) -> str:
+    k = "".join(c for c in unicodedata.normalize("NFD", str(key).lower()) if not unicodedata.combining(c))
+    return re.sub(r"[^a-z0-9]+", "_", k.replace("đ", "d")).strip("_")
+
+
 def nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text or "")
 
@@ -88,14 +103,33 @@ class Masker:
         t = ID12_RE.sub("[SỐ GIẤY TỜ]", t)
         return t
 
-    def mask_value(self, value):
-        """Che đệ quy trong dict / list (frontmatter)."""
+    def _sensitive_key(self, key: str) -> str | None:
+        k = _fold_key(key)
+        for label, pat in SENSITIVE_KEYS:
+            if pat.search(k):
+                return label
+        return None
+
+    def mask_value(self, value, key: str = ""):
+        """Che đệ quy trong dict / list (frontmatter). Khoá nhạy cảm (stk, ngày sinh, cccd, sđt, email…) → nhãn cho cả
+        giá trị (kể cả số / ngày YAML); số nguyên khác vẫn qua bộ che như chữ (SĐT, CCCD viết liền)."""
+        label = self._sensitive_key(key) if key else None
+        if isinstance(value, dict):
+            return {self.mask(str(k)): self.mask_value(v, str(k)) for k, v in value.items()}
+        if isinstance(value, list):
+            return [self.mask_value(v, key) for v in value]
+        if value is None or isinstance(value, bool):
+            return value
+        if label:
+            if label in ("[SĐT]", "[EMAIL]") and isinstance(value, (str, int)):
+                masked = self.mask(str(value))          # SĐT / email trong bảng → bí danh người
+                return masked if masked != str(value) else label
+            return label
         if isinstance(value, str):
             return self.mask(value)
-        if isinstance(value, list):
-            return [self.mask_value(v) for v in value]
-        if isinstance(value, dict):
-            return {self.mask(str(k)): self.mask_value(v) for k, v in value.items()}
+        if isinstance(value, int):
+            masked = self.mask(str(value))
+            return masked if masked != str(value) else value
         if hasattr(value, "isoformat"):
             return value.isoformat()
         return value

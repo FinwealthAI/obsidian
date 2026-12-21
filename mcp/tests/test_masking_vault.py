@@ -114,3 +114,56 @@ def test_vault_nfd_filename_from_iphone(ctx):
     (ctx.vault.root / "03-Policies" / nfd).write_text("# Q\n")
     text, _ = ctx.vault.read("03-Policies/Quy trình hoàn ứng.md")
     assert text == "# Q\n"
+
+
+def test_mask_value_sensitive_keys_and_numbers(m):
+    from datetime import date
+    fm = {"stk": 1234567890, "Số tài khoản": "0123-456", "ngay_sinh": date(1990, 1, 2), "Ngày sinh": "02/01/1990",
+          "CCCD": "001090012345", "sđt": "0912 345 678", "phone": "0999888777", "Email": "la@example.org",
+          "ghi_chu": 123456789012, "so_luong": 12, "type": "họp", "done": True}
+    out = m.mask_value(fm)
+    assert out["stk"] == out["Số tài khoản"] == "[SỐ TÀI KHOẢN]"
+    assert out["ngay_sinh"] == out["Ngày sinh"] == "[NGÀY SINH]" and out["CCCD"] == "[SỐ GIẤY TỜ]"
+    assert out["sđt"] == "NG-HUNGA" and out["phone"] == "[SĐT]" and out["Email"] == "[EMAIL]"
+    assert "123456789012" not in str(out["ghi_chu"])            # số 12 chữ số viết liền (YAML ra int) vẫn bị che
+    assert out["so_luong"] == 12 and out["type"] == "họp" and out["done"] is True
+    assert m.mask_value({"liên hệ": [{"phone": "0999888777"}]}) == {"liên hệ": [{"phone": "[SĐT]"}]}
+
+
+def test_split_frontmatter_crlf_and_empty():
+    from obsidian_kb.vault import split_frontmatter
+    assert split_frontmatter("---\r\ntype: họp\r\n---\r\n# A\r\n") == ({"type": "họp"}, "# A\r\n")
+    assert split_frontmatter("---\n---\n# B\n") == ({}, "# B\n")
+    assert split_frontmatter("---\nx: 1\n---") == ({"x": 1}, "")
+    assert split_frontmatter("# không có\n---\nx: 1\n") == ({}, "# không có\n---\nx: 1\n")
+
+
+def test_shared_aliases_retries_soon_when_never_loaded(tmp_path):
+    now = [0.0]
+    calls = []
+
+    def down(*_a, **_k):
+        calls.append(now[0])
+        raise OSError("tắt")
+
+    sa = SharedAliases("http://x", "t" * 32, tmp_path / "c.json", ttl_s=300, clock=lambda: now[0], opener=down)
+    for t in (0, 1, 6, 12):
+        now[0] = t
+        with pytest.raises(AliasUnavailable):
+            sa.table()
+    assert calls == [0, 6, 12]                    # chưa có bảng: thử lại sau 5 giây, không đợi hết 300 giây
+
+
+def test_create_never_leaves_empty_or_tmp_file(ctx, monkeypatch):
+    import obsidian_kb.vault as vmod
+    (ctx.vault.root / "03-Policies/B.md").write_text("có sẵn\n")
+    with pytest.raises(Conflict):
+        ctx.vault.edit("03-Policies/B.md", lambda cur: "mới\n", create_only=True)
+    assert (ctx.vault.root / "03-Policies/B.md").read_text() == "có sẵn\n"
+
+    def boom(*_a, **_k):
+        raise OSError("đầy đĩa")
+    monkeypatch.setattr(vmod.os, "fsync", boom)
+    with pytest.raises(OSError):
+        ctx.vault.edit("03-Policies/C.md", lambda cur: "mới\n", create_only=True)
+    assert sorted(p.name for p in (ctx.vault.root / "03-Policies").iterdir()) == [".keep", "B.md"]

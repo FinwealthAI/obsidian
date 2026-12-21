@@ -164,7 +164,8 @@ class SharedAliases:
     def table(self) -> AliasTable:
         with self._lock:
             now = self._clock()
-            if self._checked_at is None or now - self._checked_at >= self.ttl_s:
+            wait = self.ttl_s if self._table is not None else min(self.ttl_s, 5.0)   # chưa có bảng: thử lại sớm
+            if self._checked_at is None or now - self._checked_at >= wait:
                 self._checked_at = now
                 try:
                     body, table = self._fetch()
