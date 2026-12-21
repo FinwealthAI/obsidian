@@ -11,7 +11,7 @@ central-brain tra cứu và đề xuất ghi qua MCP `127.0.0.1:8750/mcp` (thư 
 | `03-Policies/` | quy trình, chính sách: `status: active \| deprecated`, lịch sử thay đổi |
 | `99-Templates/` | mẫu cho Obsidian (plugin lõi Templates) |
 
-Hồ sơ NGẮN (sở thích, ngày kỷ niệm, khẩu vị) và bảng bí danh vẫn ở comm-radar. Việc có hạn vẫn vào Lời nhắc iPhone.
+Thông tin cá nhân người (ngày sinh, sở thích, khẩu vị…) CHỈ lưu ở đây; bảng bí danh vẫn ở comm-radar. Việc có hạn vẫn vào Lời nhắc iPhone.
 
 ## Đồng bộ với iPhone
 

@@ -20,7 +20,9 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import sys
+import unicodedata
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -60,80 +62,116 @@ def fetch(url: str, token: str, opener=urllib.request.urlopen) -> dict[str, Any]
         raise SystemExit("không lấy được dữ liệu từ comm-radar")
 
 
+SOURCE_RE = re.compile(r"^[pc]\d{1,12}$")
+MAX_TEXT = 500
+
+
+def one_line(value: Any, limit: int = MAX_TEXT) -> str:
+    """Chữ CHỦ đã nhập / đã duyệt ở comm-radar: chỉ chuẩn hoá một dòng (không lọc chặt như gợi ý LLM — không bỏ dữ liệu)."""
+    s = unicodedata.normalize("NFC", str(value or ""))
+    return " ".join("".join(ch if ch.isprintable() else " " for ch in s).split())[:limit]
+
+
 def _items(facts: list[dict], rep: Report) -> tuple[list[dict], list[dict], list[dict]]:
-    """→ (đã xác nhận, chờ duyệt, đã bỏ) dạng {kind, value, day} đã làm sạch."""
+    """→ (đã xác nhận, chờ duyệt, đã bỏ) dạng {kind, value, day}. Đã xác nhận: chỉ chuẩn hoá; gợi ý: lọc chặt."""
     ok, pend, rej = [], [], []
     for f in facts:
+        state = f.get("state")
         try:
             kind = str(f.get("kind") or "")
-            if kind not in KINDS:
-                raise Invalid("loại")
+            if kind not in KINDS or state not in ("confirmed", "pending", "rejected"):
+                raise Invalid("loại / trạng thái")
             day = clean_day(f.get("date")) if kind in ("birthday", "anniversary") else ""
-            value = clean_value(f.get("value")) if kind != "birthday" else ""
+            if kind == "birthday":
+                value = ""
+            elif state == "confirmed":
+                value = one_line(f.get("value"))
+            else:
+                value = clean_value(f.get("value"))
+            if kind != "birthday" and not value:
+                raise Invalid("trống")
         except Invalid:
             rep.skipped_items += 1
             continue
-        item = {"kind": kind, "value": value, "day": day}
-        {"confirmed": ok, "pending": pend, "rejected": rej}.get(f.get("state"), []).append(item)
+        {"confirmed": ok, "pending": pend, "rejected": rej}[state].append({"kind": kind, "value": value, "day": day})
     return ok, pend, rej
 
 
-def _events(text: str, events: list[dict], rep: Report) -> str:
-    def add(sect: str) -> str:
-        for e in events:
-            try:
-                title = clean_value(e.get("title"))
-                note = clean_value(e.get("note")) if e.get("note") else ""
-            except Invalid:
-                rep.skipped_items += 1
-                continue
-            day = str(e.get("day") or "")[:10]
-            sect = append_once(sect, f"{day}: {title}" + (f" — {note}" if note else ""))
-        return sect
-    return edit_section(text, "Hoạt động", add)
+def _event_lines(events: list[Any], rep: Report) -> list[str]:
+    out = []
+    for e in events:
+        title = one_line(e.get("title")) if isinstance(e, dict) else ""
+        if not title:
+            rep.skipped_items += 1
+            continue
+        note = one_line(e.get("note"))
+        out.append(f"{one_line(e.get('day'), 10)}: {title}" + (f" — {note}" if note else ""))
+    return out
+
+
+def _find(index: Index, table: AliasTable, key: str, source_id: str) -> str | None:
+    """Hồ sơ có sẵn của người này: theo mã (cả mã cũ đã gộp), không có thì theo comm_radar_id do lần nhập trước ghi."""
+    if key:
+        keys = [key, *(o for o in table.moved if table.current_key(o) == key)]
+        rows = [r for k in keys for r in index.people_notes(k)]
+        if rows:
+            return rows[0]["path"]
+    if source_id:
+        for r in index.recent("01-People", None, 100000):
+            if str(json.loads(r["fm"] or "{}").get("comm_radar_id") or "") == source_id:
+                return r["path"]
+    return None
 
 
 def run(data: dict[str, Any], vault: Vault, index: Index, table: AliasTable, store: SuggestionStore | None, *,
         dry_run: bool, today: str) -> Report:
     rep = Report()
     index.refresh(force=True)
+    planned: set[str] = set()          # tên file sẽ tạo trong lượt này (cả chạy thử): hai người trùng tên không gộp
     for p in data.get("people") or []:
         if not isinstance(p, dict):
             continue
-        title = " ".join(str(p.get("title") or "").split())[:100]
-        names = [n for n in (" ".join(str(x).split()) for x in p.get("names") or [] if isinstance(x, str)) if n][:10]
+        title = one_line(p.get("title"), 100)
+        names = [n for n in (one_line(x, 100) for x in p.get("names") or [] if isinstance(x, str)) if n][:10]
         key = str(p.get("person_key") or "")
         key = table.current_key(key) if PERSON_KEY_RE.match(key) else ""
+        source_id = str(p.get("source_id") or "")
+        source_id = source_id if SOURCE_RE.match(source_id) else ""
         ok, pend, rej = _items(p.get("facts") or [], rep)
-        events = [e for e in p.get("events") or [] if isinstance(e, dict)]
-        keys = [key, *(o for o in table.moved if table.current_key(o) == key)] if key else []
-        rows = [r for k in keys for r in index.people_notes(k)]
-        if rows:
-            rel, created = rows[0]["path"], False
-        else:
+        lines = _event_lines(p.get("events") or [], rep)
+        rel = _find(index, table, key, source_id)
+        created = rel is None
+        if created:
             try:
                 name = safe_filename(title or (names[0] if names else ""))
             except VaultError:
                 rep.errors.append(f"(không tên, {len(ok)} mục)")
                 continue
-            rel, created = f"01-People/{name}.md", True
-            if vault.exists(rel):
-                other = index.note(rel)
-                if not key and other is not None and not other["person_key"]:
-                    created = False      # cùng tên, cùng chưa có mã: hồ sơ do lần nhập trước tạo → ghi thêm, không tạo đôi
-                else:
-                    rel = f"01-People/{safe_filename(name + ' ' + (key or 'comm-radar'))}.md"
-                    created = not vault.exists(rel)
-            if not key:
-                rep.no_key.append(rel)
-                rep.skipped_items += len(pend) + len(rej)     # gợi ý gắn theo mã người: chưa có mã thì bỏ
+            rel = f"01-People/{name}.md"
+            n = 0
+            while vault.exists(rel) or rel in planned:     # trùng tên người khác (kể cả hồ sơ person_key: none)
+                n += 1
+                tag = key or source_id or "comm-radar"
+                rel = f"01-People/{safe_filename(f'{name} {tag}' + (f' {n}' if n > 1 else ''))}.md"
+            planned.add(rel)
+        if not key:
+            rep.no_key.append(rel)
+            rep.skipped_items += len(pend) + len(rej)      # gợi ý gắn theo mã người: chưa có mã thì bỏ
 
-        def change(cur: str | None, ok=ok, events=events, key=key, title=title, names=names) -> str:
+        def change(cur: str | None, ok=ok, lines=lines, key=key, title=title, names=names, sid=source_id) -> str:
             if cur is None:
                 fm, body = new_dossier(key, title or names[0], names, today)
+                if sid:
+                    fm["comm_radar_id"] = sid
                 cur = join_frontmatter(fm, body)
             text = apply_items(cur, ok)
-            return _events(text, events, rep) if events else text
+            if lines:
+                def add(sect: str) -> str:
+                    for line in lines:
+                        sect = append_once(sect, line)
+                    return sect
+                text = edit_section(text, "Hoạt động", add)
+            return text
 
         if not dry_run:
             try:
@@ -158,7 +196,7 @@ def run(data: dict[str, Any], vault: Vault, index: Index, table: AliasTable, sto
                                               state="rejected") == "new"
         (rep.created if created else rep.updated).append(rel)
         rep.facts += len(ok)
-        rep.events += len(events)
+        rep.events += len(lines)
     return rep
 
 
@@ -168,7 +206,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     s: Settings = load()
     token = os.environ.get("COMM_RADAR_EXPORT_TOKEN", "")
-    if len(token) < 24:
+    if len(token) < 32:
         raise SystemExit("thiếu COMM_RADAR_EXPORT_TOKEN (= PROFILE_EXPORT_TOKEN của comm-radar)")
     url = os.environ.get("COMM_RADAR_EXPORT_URL") or s.aliases_url.rsplit("/internal/", 1)[0] \
         + "/internal/person-profiles/export"
@@ -176,7 +214,7 @@ def main(argv: list[str] | None = None) -> int:
     vault = Vault(s.vault_dir, s.git_dir, s.lock_file)
     index = Index(vault, ":memory:", min_interval_s=0)      # chỉ mục riêng: không đụng chỉ mục của MCP đang chạy
     table = SharedAliases(s.aliases_url, s.aliases_token, s.aliases_cache).table()
-    store = SuggestionStore(s.data_dir / "suggestions.sqlite") if s.internal_token else None
+    store = SuggestionStore(s.data_dir / "suggestions.sqlite") if s.internal_token and not args.dry_run else None
     rep = run(data, vault, index, table, store, dry_run=args.dry_run,
               today=datetime.now(s.tz).date().isoformat())
     head = "CHẠY THỬ — chưa ghi gì" if args.dry_run else "ĐÃ GHI"

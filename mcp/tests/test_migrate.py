@@ -20,9 +20,10 @@ DATA = {"people": [
                {"kind": "preference", "value": "không ăn cay", "date": "", "state": "pending", "hits": 2},
                {"kind": "interest", "value": "golf", "date": "", "state": "rejected", "hits": 1},
                {"kind": "note", "value": "[[bẫy]]", "date": "", "state": "confirmed", "hits": 1}],
-     "events": [{"day": "2026-11-30", "title": "Đánh cầu lông", "note": "sân quận 3"}]},
+     "events": [{"day": "2026-11-30", "title": "Đánh cầu lông", "note": "sân quận 3"},
+                {"day": "2026-12-01", "title": "Ăn tối", "note": "ghi chú dài " * 25}]},
     {"person_key": KEY_LAN, "title": "Chị Lan", "names": ["Chị Lan"], "followed": True, "facts": [], "events": []},
-    {"person_key": "", "title": "Anh Tuấn", "names": ["Anh Tuấn"], "followed": True,
+    {"person_key": "", "source_id": "p7", "title": "Anh Tuấn", "names": ["Anh Tuấn"], "followed": True,
      "facts": [{"kind": "work", "value": "kế toán", "date": "", "state": "confirmed", "hits": 1}], "events": []},
 ]}
 
@@ -56,11 +57,12 @@ def test_import_merges_into_existing_and_is_idempotent(ctx, store):
     fm, body = split_frontmatter(hung)
     assert fm["birthday"] == "12/05/1990" and fm["anniversaries"] == ["20/12: ngày cưới"] and fm["role"] == "sếp"
     assert "- Gia đình: hai con\n- Sở thích: cầu lông" in body and "chữ của chủ" in body
-    assert "- 2026-11-30: Đánh cầu lông — sân quận 3" in body and "bẫy" not in body
+    assert "- 2026-11-30: Đánh cầu lông — sân quận 3" in body and "- Ghi chú: [[bẫy]]" in body   # chủ đã duyệt: giữ
+    assert "- 2026-12-01: Ăn tối — ghi chú dài" in body                                            # ghi chú > 200 ký tự
     lan = split_frontmatter((ctx.vault.root / "01-People/Chị Lan.md").read_text())[0]
     assert lan["person_key"] == KEY_LAN and lan["aliases"] == ["Chị Lan"]
     tuan = split_frontmatter((ctx.vault.root / "01-People/Anh Tuấn.md").read_text())
-    assert tuan[0]["person_key"] is None and "- Công việc: kế toán" in tuan[1]
+    assert tuan[0]["person_key"] is None and tuan[0]["comm_radar_id"] == "p7" and "- Công việc: kế toán" in tuan[1]
     assert store.counts() == {"pending": 1, "approved": 0, "applied": 0, "rejected": 1}
     assert store.by_state("pending")[0]["person_key"] == KEY_HUNG
     # chạy lại: không nhân đôi dòng, không tạo hồ sơ thứ hai
@@ -75,3 +77,40 @@ def test_same_name_other_person_gets_suffix(ctx, store):
     rep = run({"people": [DATA["people"][1]]}, ctx.vault, ctx.index, T, store, dry_run=False, today="2026-12-21")
     assert rep.created == [f"01-People/Chị Lan {KEY_LAN}.md"]
     assert (ctx.vault.root / "01-People/Chị Lan.md").read_text() == f"---\nperson_key: {KEY_HUNG}\n---\n# Chị Lan khác\n"
+
+
+def test_unkeyed_same_name_never_merged(ctx, store):
+    two = {"people": [
+        {"person_key": "", "source_id": "c1", "title": "Anh Nam", "names": [], "followed": True,
+         "facts": [{"kind": "work", "value": "bác sĩ", "date": "", "state": "confirmed"}], "events": []},
+        {"person_key": "", "source_id": "c2", "title": "Anh Nam", "names": [], "followed": True,
+         "facts": [{"kind": "work", "value": "kỹ sư", "date": "", "state": "confirmed"}], "events": []},
+    ]}
+    _put(ctx, "01-People/Anh Nam c1.md", "---\nperson_key: none\n---\n# Anh Nam hàng xóm\n")   # của chủ
+    dry = run(two, ctx.vault, ctx.index, T, store, dry_run=True, today="2026-12-21")
+    assert dry.created == ["01-People/Anh Nam.md", "01-People/Anh Nam c2.md"]
+    rep = run(two, ctx.vault, ctx.index, T, store, dry_run=False, today="2026-12-21")
+    assert rep.created == ["01-People/Anh Nam.md", "01-People/Anh Nam c2.md"]
+    assert "bác sĩ" in (ctx.vault.root / "01-People/Anh Nam.md").read_text()
+    assert "kỹ sư" in (ctx.vault.root / "01-People/Anh Nam c2.md").read_text()
+    assert (ctx.vault.root / "01-People/Anh Nam c1.md").read_text() == "---\nperson_key: none\n---\n# Anh Nam hàng xóm\n"
+    # chạy lại: tìm đúng hồ sơ theo comm_radar_id, không tạo thêm
+    again = run(two, ctx.vault, ctx.index, T, store, dry_run=False, today="2026-12-21")
+    assert not again.created and sorted(again.updated) == ["01-People/Anh Nam c2.md", "01-People/Anh Nam.md"]
+
+
+def test_unchanged_rerun_does_not_touch_files(ctx, store):
+    run(DATA, ctx.vault, ctx.index, T, store, dry_run=False, today="2026-12-21")
+    p = ctx.vault.root / "01-People/Chị Lan.md"
+    before = p.stat().st_mtime_ns
+    run(DATA, ctx.vault, ctx.index, T, store, dry_run=False, today="2026-12-21")
+    assert p.stat().st_mtime_ns == before
+
+
+def test_store_concurrent_insert_is_seen(tmp_path):
+    a, b = SuggestionStore(tmp_path / "s.sqlite"), SuggestionStore(tmp_path / "s.sqlite")
+    assert a.add(KEY_LAN, "interest", "golf") == "new"
+    # tiến trình kia đã kiểm "chưa có" rồi mới chèn: INSERT OR IGNORE → seen, không lỗi UNIQUE
+    assert b.db.execute("INSERT OR IGNORE INTO suggestions (person_key, kind, value, day, value_key, state, source, "
+                        "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                        (KEY_LAN, "interest", "golf", "", "golf", "pending", "", 0, 0)).rowcount == 0

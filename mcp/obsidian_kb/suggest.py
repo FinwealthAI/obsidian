@@ -107,8 +107,12 @@ class SuggestionStore:
             Path(path).parent.mkdir(parents=True, exist_ok=True)
             if not Path(path).exists():
                 os.close(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600))
-        self.db = sqlite3.connect(str(path), check_same_thread=False)
+        # MCP đang chạy và lệnh nhập (migrate) cùng ghi: chờ khoá thay vì lỗi "database is locked"
+        self.db = sqlite3.connect(str(path), check_same_thread=False, timeout=10.0)
         self.db.row_factory = sqlite3.Row
+        if str(path) != ":memory:":
+            self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA busy_timeout=10000")
         self.db.executescript(SCHEMA)
 
     def _all(self, sql: str, args: tuple = ()) -> list[sqlite3.Row]:
@@ -135,11 +139,11 @@ class SuggestionStore:
                 total = self.db.execute("SELECT COUNT(*) FROM suggestions WHERE state = 'pending'").fetchone()[0]
                 if mine >= MAX_PENDING_PERSON or total >= MAX_PENDING_TOTAL:
                     return "full"
-            self.db.execute("INSERT INTO suggestions (person_key, kind, value, day, value_key, state, source, created_at,"
-                            " updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
-                            (person_key, kind, value, day, key, state, source, now, now))
+            cur = self.db.execute("INSERT OR IGNORE INTO suggestions (person_key, kind, value, day, value_key, state,"
+                                  " source, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                                  (person_key, kind, value, day, key, state, source, now, now))
             self.db.commit()
-            return "new"
+            return "new" if cur.rowcount else "seen"     # tiến trình khác vừa thêm đúng mục này
 
     def mark(self, ids: list[int], state: str, *, only_from: tuple[str, ...]) -> int:
         if not ids:

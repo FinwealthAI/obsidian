@@ -215,6 +215,8 @@ class Vault:
                 raise Conflict("ghi chú đã bị xoá hoặc đổi tên từ lần đọc trước")
             new = change(current)
             out = new.encode("utf-8")
+            if current is not None and new == current:
+                return rel, version_of(out)           # không đổi: không ghi (khỏi đồng bộ lại / reset cửa sổ yên lặng)
             if len(out) > MAX_FILE:
                 raise VaultError("ghi chú quá lớn")
             self._write_atomic(p, out, create=current is None)
