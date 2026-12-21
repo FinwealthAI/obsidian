@@ -60,7 +60,7 @@ def test_import_merges_into_existing_and_is_idempotent(ctx, store):
     assert "- 2026-11-30: Đánh cầu lông — sân quận 3" in body and "- Ghi chú: [[bẫy]]" in body   # chủ đã duyệt: giữ
     assert "- 2026-12-01: Ăn tối — ghi chú dài" in body                                            # ghi chú > 200 ký tự
     lan = split_frontmatter((ctx.vault.root / "01-People/Chị Lan.md").read_text())[0]
-    assert lan["person_key"] == KEY_LAN and lan["aliases"] == ["Chị Lan"]
+    assert lan["person_key"] == KEY_LAN and lan["aliases"] == []          # tên file đã là tên hiển thị: không lặp
     tuan = split_frontmatter((ctx.vault.root / "01-People/Anh Tuấn.md").read_text())
     assert tuan[0]["person_key"] is None and tuan[0]["comm_radar_id"] == "p7" and "- Công việc: kế toán" in tuan[1]
     assert store.counts() == {"pending": 1, "approved": 0, "applied": 0, "rejected": 1}

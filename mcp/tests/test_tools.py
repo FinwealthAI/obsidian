@@ -281,3 +281,16 @@ def test_owner_profile_read_and_append(ctx, read, write):
     assert read("search_notes", query="margin")["count"] == 0
     assert not [n for n in read("list_notes")["notes"] if n["path"].startswith("04-Me")]
     assert read("read_note", path="04-Me/Tài chính.md")["ok"] is False
+
+
+def test_person_note_aliases_never_repeat_file_name(ctx, write):
+    """Hồ sơ mới: aliases trống (tên file là tên hiển thị). Hồ sơ cũ lỡ lặp tên file trong aliases → bỏ khi ghi."""
+    import yaml
+    out = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="x")
+    assert out["ok"]
+    raw = (ctx.vault.root / "01-People/chị Lan.md").read_text()
+    assert yaml.safe_load(raw.split("---")[1])["aliases"] == []
+    _put(ctx, "01-People/chị Lan.md", raw.replace("aliases: []", "aliases: [chị Lan, Lan Béo]"))
+    assert write("update_person_note", person="NG-LANBB", section="Ghi chú", text="y")["ok"]
+    raw = (ctx.vault.root / "01-People/chị Lan.md").read_text()
+    assert yaml.safe_load(raw.split("---")[1])["aliases"] == ["Lan Béo"]

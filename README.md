@@ -68,7 +68,9 @@ tailscale serve --bg --https=8751 http://127.0.0.1:8751
 Trên iPhone: Obsidian → tạo vault trống TÊN **`obsidian-kb`** (Remotely Save đồng bộ vào thư mục con mang tên vault;
 tên khác thì đặt Remote Base Directory = `obsidian-kb`) → Community plugins → Remotely Save → Remote: **WebDAV**,
 Server `https://<máy>.<tailnet>.ts.net:8751`, user / mật khẩu vừa đặt, Auth **basic**, Depth **1**,
-**Password (mã hoá) để trống**, Sync config dir: tắt. Bấm Check rồi Sync.
+**Password (mã hoá) để trống**, Sync config dir: tắt, **Sync _ files or folders: BẬT** (mặc định Remotely Save bỏ qua
+file / thư mục bắt đầu bằng `_`: không bật thì danh bạ `01-People/_Danh bạ/` và `_Gợi ý hồ sơ.md` không về máy, gõ `[[`
+chỉ ra người đã có hồ sơ). Bấm Check rồi Sync.
 Vì không đồng bộ cấu hình, đặt tay MỘT lần trên iPhone: Settings → Core plugins → bật Templates, thư mục mẫu
 `99-Templates`; Files & links → thư mục ghi chú mới `00-Inbox`.
 
@@ -147,8 +149,9 @@ duyệt ở `_Gợi ý hồ sơ.md` và viết vào file `_Danh bạ/` để l�
 Trong mọi ghi chú, gõ `[[` rồi vài chữ của tên: Obsidian gợi ý theo tên file và `aliases`. Để người CHƯA có hồ sơ cũng
 hiện ra, luồng nền (`mcp/obsidian_kb/directory.py`, cùng nhịp 5 phút với gắn mã) dựng `01-People/_Danh bạ/<tên thường
 gọi>.md` cho người có tin nhắn trong 90 ngày (comm-radar `GET /internal/people/recent`, cùng token bảng bí danh, chỉ trả
-mã người + ngày; tên / cách gọi lấy từ bảng bí danh đã có). File danh bạ đã có `person_key` + `aliases` (mọi cách gọi)
-và các mục của mẫu hồ sơ.
+mã người + ngày; tên / cách gọi lấy từ bảng bí danh đã có). File danh bạ đã có `person_key`, `aliases` trống (tên file là
+tên hiển thị: mỗi người MỘT dòng gợi ý, không liệt kê mọi tên các liên hệ đã gộp; chủ tự thêm cách gọi nếu muốn) và các
+mục của mẫu hồ sơ.
 
 - `attendees` của biên bản: gõ `[[` trong ô thuộc tính để chọn người; `get_person_dossier` nhận ra biên bản qua liên kết
   (cả `[[Tên|hiện khác]]`), mã người hay tên trong thân. `create_meeting_note` của trợ lý cũng ghi `attendees` dạng

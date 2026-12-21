@@ -12,8 +12,10 @@ SECTIONS = ["Thông tin cá nhân", "Phong cách làm việc", "Điểm mạnh /
 
 
 def new_dossier(key: str, label: str, names: list[str], today: str) -> tuple[dict[str, Any], str]:
-    """Frontmatter + thân hồ sơ mới theo mẫu Người.md (key rỗng → để máy tự gắn mã sau)."""
-    aliases = list(dict.fromkeys([label, *names]))
+    """Frontmatter + thân hồ sơ mới theo mẫu Người.md (key rỗng → để máy tự gắn mã sau).
+    File mang tên `label` nên `aliases` không lặp lại tên đó (lặp → Obsidian gợi ý hai dòng cho một người)."""
+    own = unicodedata.normalize("NFC", label).casefold()
+    aliases = [n for n in dict.fromkeys(names) if unicodedata.normalize("NFC", n).casefold() != own]
     fm = {"person_key": key or None, "aliases": aliases, "role": "", "birthday": "", "anniversaries": [],
           "updated": today}
     return fm, f"# {label}\n\n" + "".join(f"## {s}\n\n" for s in SECTIONS)

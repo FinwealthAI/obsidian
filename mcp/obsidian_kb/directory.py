@@ -2,8 +2,8 @@
 
 Máy dựng `01-People/_Danh bạ/<tên thường gọi>.md` (vùng máy quản lý: agent / MCP không đọc, chỉ mục không chứa) cho
 người có tin nhắn trong 90 ngày gần đây (comm-radar `GET /internal/people/recent`, chỉ mã người + ngày) mà CHƯA có hồ sơ
-01-People. Tên, cách gọi lấy từ bảng bí danh chung đã có. Obsidian gợi ý theo tên file và `aliases`, nên gõ tên nào
-của người đó cũng ra.
+01-People. Tên file = tên hiển thị trong bảng bí danh chung; `aliases` để trống (chỉ chủ thêm cách gọi), nên gõ `[[`
+ra MỘT dòng cho mỗi người, không liệt kê mọi tên các liên hệ đã gộp.
 
 - Liên kết `[[Tên]]` vẫn đúng khi người đó có hồ sơ: hồ sơ mới mang cùng tên file, máy xoá file danh bạ.
 - Chủ viết vào file danh bạ (thêm ý vào một mục, điền ngày sinh…) → sau `quiet_s` không sửa, máy chuyển nguyên văn
@@ -38,7 +38,7 @@ PEOPLE = "01-People"
 DIR = f"{PEOPLE}/_Danh bạ"
 DAYS = 90
 MAX_STUBS = 500
-MAX_NAMES = 10
+ALIASES_V = 2               # trạng thái < 2: file danh bạ cũ còn mọi tên đã gộp trong `aliases` → dọn một lần
 NOTE = ("<!-- Danh bạ gợi ý tên (máy tạo: người liên lạc 90 ngày gần đây, chưa có hồ sơ). Gõ [[ rồi tên ở ghi chú "
         "khác để liên kết. Viết vào các mục dưới → sau 30 phút không sửa, máy chuyển thành hồ sơ thật trong "
         "01-People. Xoá file này = không tạo lại. -->")
@@ -86,8 +86,8 @@ def stub_body(label: str) -> str:
     return f"{head}\n\n{NOTE}\n{rest}"
 
 
-def render(key: str, label: str, names: list[str]) -> str:
-    fm, _ = new_dossier(key, label, names[:MAX_NAMES], "")
+def render(key: str, label: str) -> str:
+    fm, _ = new_dossier(key, label, [], "")
     fm.pop("updated", None)
     return join_frontmatter(fm, stub_body(label))
 
@@ -105,6 +105,21 @@ def untouched(text: str) -> bool:
         return False
     norm = lambda s: "\n".join(line.rstrip() for line in s.replace("\r\n", "\n").strip().split("\n"))  # noqa: E731
     return norm(body) == norm(stub_body(first[2:].strip()))
+
+
+def drop_machine_aliases(text: str, names: list[str]) -> str | None:
+    """Bỏ khỏi `aliases` các tên máy từng ghi (tên file, tên trong bảng bí danh); giữ cách gọi chủ tự thêm.
+    Không đổi gì → None."""
+    fm, body = split_frontmatter(text)
+    al = fm.get("aliases")
+    al = [al] if isinstance(al, str) else list(al or []) if isinstance(al, list) else None
+    if al is None:
+        return None
+    drop = {nfc(n).casefold() for n in names}
+    keep = [a for a in al if nfc(str(a)).casefold() not in drop]
+    if keep == al:
+        return None
+    return join_frontmatter({**fm, "aliases": keep}, body)
 
 
 def _stem(cand: str) -> str | None:
@@ -153,11 +168,12 @@ class Directory:
         try:
             st = json.loads(self.state_file.read_text(encoding="utf-8"))
         except (OSError, ValueError):
-            return {"written": {}, "dismissed": []}
+            return {"written": {}, "dismissed": [], "v": 1}
         written = st.get("written") if isinstance(st.get("written"), dict) else {}
         dismissed = st.get("dismissed") if isinstance(st.get("dismissed"), list) else []
+        v = st.get("v") if isinstance(st.get("v"), int) else 1
         return {"written": {str(k): str(v) for k, v in written.items()},
-                "dismissed": sorted({str(k) for k in dismissed})}
+                "dismissed": sorted({str(k) for k in dismissed}), "v": v}
 
     def _save(self, st: dict[str, Any]) -> None:
         self.state_file.parent.mkdir(parents=True, exist_ok=True)
@@ -260,6 +276,8 @@ class Directory:
         has_dossier = {table.current_key(r["person_key"]) for r in self.index.people_with_key()}
         desired = self._desired(table, recent, dismissed, files, has_dossier)
         now = self.clock()
+        clean = st["v"] < ALIASES_V
+        cleaned_all = True
         for f in files:
             try:
                 if not f.untouched:
@@ -282,13 +300,22 @@ class Directory:
                         written.pop(f.rel, None)
                         res.removed += 1
                     continue
-                if f.key != key or str(split_frontmatter(f.text)[0].get("person_key") or "") != key:
+                text = f.text
+                if clean:                                  # bản cũ: bỏ mọi tên đã gộp khỏi aliases, giữ tên chủ thêm
+                    e = table.by_key(key)
+                    names = [Path(f.rel).stem] + ([e.label, *e.names] if e else [])
+                    text = drop_machine_aliases(text, names) or text
+                if f.key != key or str(split_frontmatter(text)[0].get("person_key") or "") != key:
                     # gộp người / mã cũ: chỉ đổi dòng person_key, giữ cách gọi chủ tự thêm vào aliases
-                    if self.vault.write_machine(f.rel, set_person_key(f.text, key, by_llm=False), message="danh bạ",
-                                                expect=f.raw, commit=False):
+                    text = set_person_key(text, key, by_llm=False)
+                if text != f.text:
+                    if self.vault.write_machine(f.rel, text, message="danh bạ", expect=f.raw, commit=False):
                         res.updated += 1
+                    elif clean:
+                        cleaned_all = False               # chủ vừa sửa: lượt sau dọn tiếp
                 written[f.rel] = key
             except (VaultError, OSError) as exc:           # một file lỗi không làm hỏng cả lượt
+                cleaned_all = False
                 log.warning("danh bạ: bỏ qua một file (%s)", type(exc).__name__)
         have = {nfc(f.rel).casefold() for f in files}
         for rel, key in desired.items():
@@ -298,7 +325,7 @@ class Directory:
             if e is None:
                 continue
             try:
-                if self.vault.write_machine(rel, render(key, e.label, [n for n in e.names if n != e.label]),
+                if self.vault.write_machine(rel, render(key, e.label),
                                             message="danh bạ", expect=None, commit=False):
                     written[rel] = key
                     res.created += 1
@@ -306,7 +333,8 @@ class Directory:
                 log.warning("danh bạ: không tạo được một file (%s)", type(exc).__name__)
         written = {r: k for r, k in written.items() if k}
         res.total = len(written)
-        self._save({"written": dict(sorted(written.items())), "dismissed": sorted(dismissed)})
+        self._save({"written": dict(sorted(written.items())), "dismissed": sorted(dismissed),
+                    "v": ALIASES_V if (not clean or cleaned_all) else st["v"]})
         if res.created or res.updated or res.removed or res.promoted:
             self.vault.commit_dir(DIR, "danh bạ gợi ý tên")
         return res

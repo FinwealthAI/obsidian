@@ -661,7 +661,8 @@ def build_write(ctx: Ctx) -> MCPServer:
 
         def change(cur: str | None) -> str:
             if cur is None:
-                fm = {"person_key": key, "aliases": [e.label], "role": "", "birthday": "", "anniversaries": [],
+                # tên file đã chứa tên hiển thị: aliases trống, gõ [[ chỉ ra một dòng cho người này
+                fm = {"person_key": key, "aliases": [], "role": "", "birthday": "", "anniversaries": [],
                       "updated": today}
                 body = f"# {e.label}\n\n" + "".join(f"## {s}\n\n" for s in SECTIONS)
             else:
@@ -669,8 +670,10 @@ def build_write(ctx: Ctx) -> MCPServer:
                 fm = {**fm, "updated": today}
                 aliases = fm.get("aliases")
                 aliases = [aliases] if isinstance(aliases, str) else list(aliases or [])
-                if e.label not in aliases:
-                    aliases.append(e.label)
+                stem = nfc(Path(rel).stem).casefold()
+                aliases = [a for a in aliases if nfc(str(a)).casefold() != stem]     # trùng tên file: gợi ý lặp
+                if nfc(e.label).casefold() != stem and e.label not in aliases:
+                    aliases.append(e.label)                # hồ sơ chủ đặt tên khác: thêm tên hiển thị để gõ là ra
                 fm["aliases"] = aliases
             if mode == "replace":
                 body = edit_section(body, section, lambda _old: f"\n\n{piece}\n\n")

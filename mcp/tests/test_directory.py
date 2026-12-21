@@ -7,7 +7,8 @@ import subprocess
 import time
 
 from obsidian_kb.aliases import AliasTable
-from obsidian_kb.directory import DIR, NOTE, Directory, RecentPeople, recent_url, render, untouched
+from obsidian_kb.directory import (DIR, NOTE, Directory, RecentPeople, drop_machine_aliases, recent_url,
+                                   render, untouched)
 from obsidian_kb.server import build_write
 from obsidian_kb.vault import split_frontmatter
 
@@ -57,9 +58,9 @@ def test_recent_url_and_client():
 
 
 def test_stub_render_untouched_and_promote_rules():
-    text = render(KEY_HUNG, "anh Hùng Mẫu", ["Trần Văn Hùng"])
+    text = render(KEY_HUNG, "anh Hùng Mẫu")
     fm, body = split_frontmatter(text)
-    assert fm["person_key"] == KEY_HUNG and fm["aliases"] == ["anh Hùng Mẫu", "Trần Văn Hùng"]
+    assert fm["person_key"] == KEY_HUNG and fm["aliases"] == []          # chỉ tên file: một dòng gợi ý
     assert "updated" not in fm and NOTE in body and "## Thông tin cá nhân" in body
     assert untouched(text) and untouched(text.replace("\n", "\r\n"))
     assert not untouched(text.replace("## Thông tin cá nhân\n", "## Thông tin cá nhân\n\n- thích cờ tướng\n"))
@@ -232,7 +233,7 @@ def test_merged_key_updates_only_person_key_and_dismiss_follows_merge(ctx):
     d.run_once()
     rel = f"{DIR}/Hùng Cũ.md"
     p = ctx.vault.root / rel
-    p.write_text(p.read_text().replace("aliases: [Hùng Cũ]", "aliases: [Hùng Cũ, Hùng Béo]"))   # chủ thêm cách gọi
+    p.write_text(p.read_text().replace("aliases: []", "aliases: [Hùng Béo]"))   # chủ thêm cách gọi
     assert untouched(p.read_text())
     t_new = {"entries": [{"key": KEY_HUNG, "alias": "NG-OLDXX", "names": ["Hùng Cũ"], "display": ""}],
              "moved": {KEY_OLD: KEY_HUNG}}
@@ -251,3 +252,29 @@ def test_attendee_link_without_quotes_is_recognised():
     assert link_target([["anh Hùng"]]) == "anh hùng"
     assert link_target("[[01-People/_Danh bạ/anh Hùng.md|A]]") == "anh hùng"
     assert link_target(["a", "b"]) == ""
+
+
+def test_old_stubs_drop_merged_names_once_keep_owner_alias(ctx):
+    """Bản cũ ghi mọi tên đã gộp vào aliases → dọn MỘT lần, giữ cách gọi chủ tự thêm; sau đó chủ thêm gì cũng giữ."""
+    d = _dir(ctx, {KEY_HUNG: "2026-12-20"})
+    d.run_once()
+    p = ctx.vault.root / HUNG
+    p.write_text(p.read_text().replace("aliases: []", "aliases: [anh Hùng Mẫu, Trần Văn Hùng, Anh Hùng Mẫu, Hùng Béo]"))
+    assert untouched(p.read_text())
+    st = d.state_file
+    st.write_text(st.read_text().replace(', "v": 2', ""))             # trạng thái bản cũ
+    assert d.run_once().updated == 1
+    fm = split_frontmatter(p.read_text())[0]
+    assert fm["aliases"] == ["Hùng Béo"] and fm["person_key"] == KEY_HUNG and untouched(p.read_text())
+    assert '"v": 2' in st.read_text()
+    p.write_text(p.read_text().replace("aliases: [Hùng Béo]", "aliases: [Hùng Béo, Trần Văn Hùng]"))
+    assert d.run_once().updated == 0                                  # đã dọn: không đụng lại cách gọi chủ thêm
+    assert "Trần Văn Hùng" in split_frontmatter(p.read_text())[0]["aliases"]
+
+
+def test_drop_machine_aliases_rules():
+    t = "---\nperson_key: x\naliases: [Lan, chị Lan, Lan Béo]\n---\n# chị Lan\n"
+    out = drop_machine_aliases(t, ["chị lan", "Lan"])
+    assert split_frontmatter(out)[0]["aliases"] == ["Lan Béo"]
+    assert drop_machine_aliases(t, ["không có"]) is None
+    assert drop_machine_aliases("---\nperson_key: x\n---\n# a\n", ["a"]) is None
