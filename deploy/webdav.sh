@@ -8,10 +8,13 @@ command -v rclone >/dev/null || die "chưa cài rclone (sudo apt install rclone)
 [ -d "$VAULT_DIR" ] || die "chưa có vault — chạy deploy/init-vault.sh"
 [ -s "$HTPASSWD_FILE" ] || die "chưa đặt mật khẩu — chạy deploy/webdav-passwd.sh"
 
-exec rclone serve webdav "$VAULT_DIR" \
+# Phục vụ thư mục CHA: Remotely Save ghi vào <gốc>/<tên vault trên iPhone> = $VAULT_DIR khi vault iPhone tên "$VAULT_NAME".
+# --local-unicode-normalization: tên file NFD từ iOS → NFC trên đĩa (không thành hai file trông giống nhau).
+exec rclone serve webdav "$DAV_ROOT" \
+  --local-unicode-normalization \
   --addr "127.0.0.1:$WEBDAV_PORT" \
   --htpasswd "$HTPASSWD_FILE" \
   --realm obsidian-kb \
-  --exclude "/.trash/**" \
+  --exclude "/*/.trash/**" \
   --dir-cache-time 5s \
   --log-level NOTICE

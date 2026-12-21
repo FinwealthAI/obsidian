@@ -18,7 +18,7 @@ Hồ sơ NGẮN (sở thích, ngày kỷ niệm, khẩu vị) và bảng bí dan
 ```
 Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve :8751 ──► rclone WebDAV 127.0.0.1:8751
                                                                                    │
-                                                              ~/obsidian-kb-data/vault/*.md  (file thật trên đĩa)
+                                                              ~/obsidian-kb-data/dav/obsidian-kb/*.md  (file thật trên đĩa)
                                                               ~/obsidian-kb-data/vault.git   (lịch sử, NGOÀI vault)
 ```
 
@@ -34,7 +34,8 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | Biến | Mặc định | Ý nghĩa |
 |---|---|---|
 | `KB_DATA_DIR` | `~/obsidian-kb-data` | chứa vault, lịch sử git, mật khẩu WebDAV |
-| `VAULT_DIR` / `VAULT_GIT_DIR` | `$KB_DATA_DIR/vault` / `$KB_DATA_DIR/vault.git` | |
+| `DAV_ROOT` / `VAULT_NAME` | `$KB_DATA_DIR/dav` / `obsidian-kb` | WebDAV phục vụ `DAV_ROOT`; vault = `DAV_ROOT/VAULT_NAME` |
+| `VAULT_DIR` / `VAULT_GIT_DIR` | `$DAV_ROOT/$VAULT_NAME` / `$KB_DATA_DIR/vault.git` | |
 | `WEBDAV_PORT` / `WEBDAV_USER` | `8751` / `owner` | |
 | `BACKUP_DIR` | (trống = tắt sao lưu) | nơi để `obsidian-kb-*.tar.age` |
 | `BACKUP_AGE_RECIPIENT` | | khoá CÔNG KHAI `age1…` |
@@ -58,9 +59,12 @@ deploy/install-units.sh                  # unit systemd của user: webdav, ch�
 tailscale serve --bg --https=8751 http://127.0.0.1:8751
 ```
 
-Trên iPhone: Obsidian → tạo vault trống → Community plugins → Remotely Save → Remote: **WebDAV**,
+Trên iPhone: Obsidian → tạo vault trống TÊN **`obsidian-kb`** (Remotely Save đồng bộ vào thư mục con mang tên vault;
+tên khác thì đặt Remote Base Directory = `obsidian-kb`) → Community plugins → Remotely Save → Remote: **WebDAV**,
 Server `https://<máy>.<tailnet>.ts.net:8751`, user / mật khẩu vừa đặt, Auth **basic**, Depth **1**,
 **Password (mã hoá) để trống**, Sync config dir: tắt. Bấm Check rồi Sync.
+Vì không đồng bộ cấu hình, đặt tay MỘT lần trên iPhone: Settings → Core plugins → bật Templates, thư mục mẫu
+`99-Templates`; Files & links → thư mục ghi chú mới `00-Inbox`.
 
 Kiểm script: `deploy/selftest.sh` (thư mục tạm, không đụng vault thật).
 

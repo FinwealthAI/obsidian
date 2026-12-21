@@ -9,15 +9,22 @@ env_get() {  # env_get KEY [mặc định] — biến môi trường thắng .en
   local key="$1" def="${2-}" val=""
   if [ -n "${!key-}" ]; then printf '%s' "${!key}"; return; fi
   if [ -f "$ENV_FILE" ]; then
-    val="$(grep -E "^${key}=" "$ENV_FILE" | tail -n1 | cut -d= -f2- | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")"
+    # `|| true`: thiếu biến → grep trả 1, với pipefail sẽ làm chết script gọi
+    val="$({ grep -E "^${key}=" "$ENV_FILE" || true; } | tail -n1 | cut -d= -f2- | tr -d '\r' \
+            | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/")"
   fi
-  printf '%s' "${val:-$def}"
+  val="${val:-$def}"
+  case "$val" in "~/"*) val="$HOME/${val#\~/}" ;; "~") val="$HOME" ;; esac
+  printf '%s' "$val"
 }
 
 die() { echo "obsidian-kb: $*" >&2; exit 1; }
 
 KB_DATA_DIR="$(env_get KB_DATA_DIR "$HOME/obsidian-kb-data")"
-VAULT_DIR="$(env_get VAULT_DIR "$KB_DATA_DIR/vault")"
+# WebDAV phục vụ DAV_ROOT; Remotely Save đồng bộ vào thư mục con mang TÊN VAULT trên iPhone → vault = DAV_ROOT/<tên>
+DAV_ROOT="$(env_get DAV_ROOT "$KB_DATA_DIR/dav")"
+VAULT_NAME="$(env_get VAULT_NAME obsidian-kb)"
+VAULT_DIR="$(env_get VAULT_DIR "$DAV_ROOT/$VAULT_NAME")"
 GIT_DIR_KB="$(env_get VAULT_GIT_DIR "$KB_DATA_DIR/vault.git")"
 LOCK_FILE="$KB_DATA_DIR/vault.lock"
 HTPASSWD_FILE="$KB_DATA_DIR/webdav.htpasswd"

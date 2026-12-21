@@ -78,7 +78,8 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
         raise ConfigError("COMM_RADAR_ALIASES_TOKEN (= ALIASES_READ_TOKEN của comm-radar) phải ≥ 24 ký tự")
     return Settings(
         data_dir=data,
-        vault_dir=Path(get("VAULT_DIR", str(data / "vault"))).expanduser(),
+        vault_dir=Path(get("VAULT_DIR", str(Path(get("DAV_ROOT", str(data / "dav"))).expanduser()
+                                              / get("VAULT_NAME", "obsidian-kb")))).expanduser(),
         git_dir=Path(get("VAULT_GIT_DIR", str(data / "vault.git"))).expanduser(),
         lock_file=data / "vault.lock",
         index_db=data / "index.sqlite",

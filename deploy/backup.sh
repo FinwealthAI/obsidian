@@ -21,7 +21,15 @@ trap 'rm -f "$tmp"' EXIT
 
 exec 9>"$LOCK_FILE"
 flock -w 120 9 || die "khoá vault bận quá 120 giây"
-tar -C "$KB_DATA_DIR" -cf - "$(basename "$VAULT_DIR")" "$(basename "$GIT_DIR_KB")" | age -r "$recipient" > "$tmp"
+# tar mã 1 = có file đổi khi đang đọc (iPhone đồng bộ lúc sao lưu): bản vẫn dùng được, chỉ cảnh báo; ≥ 2 mới là lỗi
+set +o pipefail
+tar -C "$(dirname "$VAULT_DIR")" -cf - "$(basename "$VAULT_DIR")" -C "$(dirname "$GIT_DIR_KB")" "$(basename "$GIT_DIR_KB")" \
+  | age -r "$recipient" > "$tmp"
+codes=("${PIPESTATUS[@]}")
+set -o pipefail
+[ "${codes[1]}" = 0 ] || die "age lỗi (mã ${codes[1]})"
+[ "${codes[0]}" -le 1 ] || die "tar lỗi (mã ${codes[0]})"
+[ "${codes[0]}" = 0 ] || echo "cảnh báo: có file đổi trong lúc sao lưu (iPhone đang đồng bộ?)"
 flock -u 9
 mv "$tmp" "$out"
 trap - EXIT

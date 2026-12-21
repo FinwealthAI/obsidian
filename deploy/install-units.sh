@@ -17,7 +17,14 @@ echo "đã chép unit vào $dest"
 
 [ "${1-}" = "--no-start" ] && exit 0
 
-systemctl --user enable --now obsidian-kb-webdav.service obsidian-kb-snapshot.timer
+systemctl --user enable --now obsidian-kb-snapshot.timer
+if command -v rclone >/dev/null && [ -s "$HTPASSWD_FILE" ]; then
+  systemctl --user enable --now obsidian-kb-webdav.service
+  systemctl --user restart obsidian-kb-webdav.service
+else
+  systemctl --user enable obsidian-kb-webdav.service
+  echo "chưa chạy WebDAV: cần rclone (sudo apt install rclone) và mật khẩu (deploy/webdav-passwd.sh), rồi chạy lại"
+fi
 if [ -n "$(env_get MCP_READ_TOKEN)" ] && [ -n "$(env_get COMM_RADAR_ALIASES_TOKEN)" ]; then
   systemctl --user enable --now obsidian-kb-mcp.service
   systemctl --user restart obsidian-kb-mcp.service
@@ -29,4 +36,4 @@ if [ -n "$(env_get BACKUP_DIR)" ] && [ -n "$(env_get BACKUP_AGE_RECIPIENT)" ]; t
 else
   echo "chưa bật sao lưu: đặt BACKUP_DIR và BACKUP_AGE_RECIPIENT trong .env rồi chạy lại"
 fi
-systemctl --user --no-pager status obsidian-kb-webdav.service | head -5 || true
+systemctl --user --no-pager status obsidian-kb-webdav.service obsidian-kb-mcp.service 2>/dev/null | grep -E "●|Active:" || true

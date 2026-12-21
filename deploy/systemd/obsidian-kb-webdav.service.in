@@ -1,6 +1,8 @@
 [Unit]
 Description=obsidian-kb: WebDAV cho Remotely Save (chỉ 127.0.0.1, ra ngoài qua tailscale serve)
 After=network-online.target
+StartLimitIntervalSec=120
+StartLimitBurst=5
 
 [Service]
 Type=simple
