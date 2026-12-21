@@ -1,0 +1,10 @@
+# Bí mật và dữ liệu — KHÔNG BAO GIỜ commit (vault mặc định nằm ngoài repo: ~/obsidian-kb-data)
+.env
+*.env
+data/
+*.age
+*.htpasswd
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/

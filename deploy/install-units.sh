@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Cài unit systemd CỦA USER (không sudo; cần `loginctl enable-linger` để chạy khi chưa đăng nhập).
+#   deploy/install-units.sh            # cài + bật webdav, timer chụp git; timer sao lưu chỉ bật khi .env có BACKUP_*
+#   deploy/install-units.sh --no-start # chỉ chép unit
+set -euo pipefail
+. "$(dirname "$0")/_env.sh"
+
+dest="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
+mkdir -p "$dest"
+for f in "$ROOT"/deploy/systemd/*.in; do
+  name="$(basename "${f%.in}")"
+  sed "s|@ROOT@|$ROOT|g" "$f" > "$dest/$name"
+done
+chmod +x "$ROOT"/deploy/*.sh
+systemctl --user daemon-reload
+echo "đã chép unit vào $dest"
+
+[ "${1-}" = "--no-start" ] && exit 0
+
+systemctl --user enable --now obsidian-kb-webdav.service obsidian-kb-snapshot.timer
+if [ -n "$(env_get BACKUP_DIR)" ] && [ -n "$(env_get BACKUP_AGE_RECIPIENT)" ]; then
+  systemctl --user enable --now obsidian-kb-backup.timer
+else
+  echo "chưa bật sao lưu: đặt BACKUP_DIR và BACKUP_AGE_RECIPIENT trong .env rồi chạy lại"
+fi
+systemctl --user --no-pager status obsidian-kb-webdav.service | head -5 || true

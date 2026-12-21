@@ -1,0 +1,14 @@
+[Unit]
+Description=obsidian-kb: WebDAV cho Remotely Save (chỉ 127.0.0.1, ra ngoài qua tailscale serve)
+After=network-online.target
+
+[Service]
+Type=simple
+ExecStart=@ROOT@/deploy/webdav.sh
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=yes
+UMask=0077
+
+[Install]
+WantedBy=default.target

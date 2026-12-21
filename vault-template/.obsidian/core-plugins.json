@@ -1,0 +1,8 @@
+{
+  "templates": true,
+  "file-explorer": true,
+  "global-search": true,
+  "backlink": true,
+  "outgoing-link": true,
+  "properties": true
+}

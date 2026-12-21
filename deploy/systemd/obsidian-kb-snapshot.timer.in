@@ -1,0 +1,9 @@
+[Unit]
+Description=obsidian-kb: chụp lịch sử vault mỗi 5 phút
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+
+[Install]
+WantedBy=timers.target

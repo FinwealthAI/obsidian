@@ -1,0 +1,9 @@
+[Unit]
+Description=obsidian-kb: sao lưu mã hoá mỗi đêm
+
+[Timer]
+OnCalendar=*-*-* 02:40
+Persistent=true
+
+[Install]
+WantedBy=timers.target

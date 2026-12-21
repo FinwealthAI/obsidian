@@ -1,0 +1,8 @@
+[Unit]
+Description=obsidian-kb: sao lưu mã hoá vault
+
+[Service]
+Type=oneshot
+ExecStart=@ROOT@/deploy/backup.sh
+NoNewPrivileges=yes
+UMask=0077

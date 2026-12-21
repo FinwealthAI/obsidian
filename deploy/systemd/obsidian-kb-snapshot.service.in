@@ -1,0 +1,8 @@
+[Unit]
+Description=obsidian-kb: chụp lịch sử vault vào git
+
+[Service]
+Type=oneshot
+ExecStart=@ROOT@/deploy/snapshot.sh
+NoNewPrivileges=yes
+UMask=0077
