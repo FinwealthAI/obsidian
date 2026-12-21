@@ -6,7 +6,7 @@ tags: []
 ---
 # {{title}}
 
-<!-- type: họp | gọi | gặp. attendees: person_key của người dự (ng-…). Tên file: YYYY-MM-DD Tiêu đề.md -->
+<!-- type: họp | gọi | gặp. attendees: người dự — gõ [[ rồi tên để chọn người (gợi ý từ hồ sơ 01-People và danh bạ người liên lạc gần đây), không cần nhớ mã. Tên file: YYYY-MM-DD Tiêu đề.md -->
 
 ## Bối cảnh
 

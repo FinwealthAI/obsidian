@@ -236,7 +236,7 @@ class Vault:
             raise VaultError("ghi chú quá lớn")
         return data.decode("utf-8", errors="replace"), data
 
-    def write_machine(self, rel: str, text: str, *, message: str, expect: Any = ...) -> bool:
+    def write_machine(self, rel: str, text: str, *, message: str, expect: Any = ..., commit: bool = True) -> bool:
         """Viết lại một file vùng máy quản lý (chỉ khi nội dung đổi). Trả True nếu đã ghi.
 
         expect: nội dung (bytes) máy đã đọc trước đó, None = lúc đọc chưa có file; file đã khác (chủ vừa đồng bộ lên
@@ -253,20 +253,82 @@ class Vault:
             if now == data:
                 return False
             self._write_atomic(p, data, create=not p.exists())
-            self._commit(rel, message)
+            if commit:
+                self._commit(rel, message)
             return True
 
-    def remove_machine(self, rel: str, *, message: str) -> bool:
-        """Xoá một file vùng máy quản lý (vd người đã gộp). Trả True nếu đã xoá."""
+    def remove_machine(self, rel: str, *, message: str, expect: Any = ..., commit: bool = True) -> bool:
+        """Xoá một file vùng máy quản lý (vd người đã gộp). Trả True nếu đã xoá. expect: như write_machine — file đã
+        khác bản máy đọc → không xoá."""
         rel = self.check(rel, writable=True, machine=True)
         with self.locked():
             p = self._locate(rel)
             if not p.is_file():
                 return False
+            if expect is not ... and p.read_bytes() != expect:
+                return False
             disk_rel = os.path.relpath(p, self.root)      # tên trên đĩa (có thể NFD) — tính trước khi xoá
             p.unlink()
+            if commit:
+                self._commit(rel, message, disk_rel=disk_rel)
+            return True
+
+    def promote_machine(self, rel: str, dest: str, text: str, *, expect: bytes, message: str) -> bool:
+        """Chuyển một file vùng máy quản lý thành ghi chú của chủ (vd danh bạ → hồ sơ) trong MỘT lần khoá: file nguồn
+        phải còn đúng bản máy đã đọc (`expect`), đích chưa có (có → Conflict). Ghi đích trước rồi mới xoá nguồn: lỗi giữa
+        chừng thì nguồn vẫn còn, không mất chữ chủ viết. Trả False nếu nguồn đã đổi / mất (lượt sau làm lại)."""
+        rel = self.check(rel, writable=True, machine=True)
+        dest = self.check(dest, writable=True)
+        data = text.encode("utf-8")
+        if len(data) > MAX_FILE:
+            raise VaultError("ghi chú quá lớn")
+        with self.locked():
+            p = self._locate(rel)
+            if not p.is_file() or p.read_bytes() != expect:
+                return False
+            d = self._locate(dest)
+            if os.path.lexists(d):
+                raise Conflict("đã có ghi chú cùng tên")
+            self._write_atomic(d, data, create=True)
+            disk_rel = os.path.relpath(p, self.root)
+            p.unlink()
+            self._commit(dest, message)
             self._commit(rel, message, disk_rel=disk_rel)
             return True
+
+    def list_machine(self, rel_dir: str) -> list[str]:
+        """File .md trong một thư mục vùng máy quản lý (không đệ quy, bỏ symlink / file ẩn), đường dẫn NFC."""
+        probe = self.check(f"{rel_dir}/x.md", writable=True, machine=True)
+        d = self._locate(probe).parent
+        if not d.is_dir() or os.path.islink(d):
+            return []
+        out = []
+        for child in sorted(os.listdir(d)):
+            p = d / child
+            if child.startswith(".") or not child.endswith(".md") or os.path.islink(p) or not p.is_file():
+                continue
+            out.append(f"{probe.rsplit('/', 1)[0]}/{nfc(child)}")
+        return out
+
+    def commit_dir(self, rel_dir: str, message: str) -> None:
+        """Một commit cho mọi thay đổi trong thư mục (máy ghi nhiều file một lượt với commit=False)."""
+        if not self.git_dir or not self.git_dir.is_dir():
+            return
+        probe = self.check(f"{rel_dir}/x.md", writable=True, machine=True)
+        d = self._locate(probe).parent
+        disk_rel = os.path.relpath(d, self.root)
+        base = ["git", f"--git-dir={self.git_dir}", f"--work-tree={self.root}", "-c", "core.quotepath=off",
+                "-c", "user.name=obsidian-kb", "-c", "user.email=obsidian-kb@localhost"]
+        with self.locked():
+            try:
+                subprocess.run([*base, "add", "-A", "--", disk_rel], check=True, capture_output=True, timeout=30)
+                diff = subprocess.run([*base, "diff", "--cached", "--quiet", "--", disk_rel], capture_output=True,
+                                      timeout=30)
+                if diff.returncode:
+                    subprocess.run([*base, "commit", "-q", "-m", message, "--", disk_rel], check=True,
+                                   capture_output=True, timeout=30)
+            except (subprocess.SubprocessError, OSError) as exc:
+                log.warning("git commit thư mục máy quản lý thất bại (%s) — để timer chụp commit", type(exc).__name__)
 
     def _write_atomic(self, p: Path, data: bytes, *, create: bool) -> None:
         p.parent.mkdir(parents=True, exist_ok=True)

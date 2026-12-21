@@ -4,7 +4,8 @@ iPhone (Remotely Save) → tailscale serve → davguard 127.0.0.1:WEBDAV_PORT (8
 
 Trả 403, không chuyển cho rclone:
   - DELETE / MOVE nhắm vào gốc DAV, thư mục vault (VAULT_NAME) hoặc một thư mục hệ thống (00-Inbox, 01-People,
-    02-Meetings, 03-Policies, 99-Templates) — tức xoá / đổi tên cả thư mục trên giao diện Obsidian;
+    02-Meetings, 03-Policies, 99-Templates) hoặc thư mục máy quản lý (01-People/_Danh bạ: xoá cả thư mục = máy
+    hiểu là chủ bỏ từng người, không tạo lại) — tức xoá / đổi tên cả thư mục trên giao diện Obsidian;
   - MOVE / COPY có đích (Destination) là một trong các thư mục đó (đè lên thư mục hệ thống).
 File và thư mục con bên trong vẫn xoá / đổi tên bình thường (lịch sử git chụp 5 phút giữ bản cũ).
 Mọi yêu cầu khác chuyển nguyên cho rclone (rclone tự kiểm mật khẩu). Log chỉ ghi phương thức + tên thư mục hệ thống.
@@ -20,6 +21,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
 
 from .vault import FOLDERS
+
+MACHINE_DIRS = ("01-People/_Danh bạ",)
 
 log = logging.getLogger("obsidian_kb.davguard")
 
@@ -48,6 +51,8 @@ def protected(path: str, vault_name: str) -> str | None:
         return parts[0]
     if len(parts) == 2 and parts[1].casefold() in {f.casefold() for f in FOLDERS}:
         return parts[1]
+    if "/".join(parts[1:]).casefold() in {d.casefold() for d in MACHINE_DIRS}:
+        return "/".join(parts[1:])
     return None
 
 
@@ -75,7 +80,7 @@ class Handler(BaseHTTPRequestHandler):
         return
 
     def _deny(self, folder: str) -> None:
-        log.warning("chặn %s thư mục hệ thống %s", self.command, folder if folder in (*FOLDERS, "/") else "(vault)")
+        log.warning("chặn %s thư mục hệ thống %s", self.command, folder if folder in (*FOLDERS, *MACHINE_DIRS, "/") else "(vault)")
         body = f"obsidian-kb: không được xoá / đổi tên thư mục hệ thống ({folder})\n".encode()
         self.send_response(403)
         self.send_header("Content-Type", "text/plain; charset=utf-8")

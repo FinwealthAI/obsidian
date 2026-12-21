@@ -17,7 +17,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from .vault import Vault, split_frontmatter
+from .vault import Vault, nfc, split_frontmatter
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS notes (
@@ -77,6 +77,21 @@ def _plain(v: Any) -> Any:
 def _fm_json(fm: dict[str, Any]) -> str:
     return json.dumps(_plain(fm), ensure_ascii=False,
                       default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v))
+
+
+def link_target(value: Any) -> str:
+    """'[[Tên]]', '[[01-People/Tên.md|hiện]]', 'Tên' → 'tên' (tên file, casefold) để so với tên file hồ sơ."""
+    while isinstance(value, list) and len(value) == 1:          # YAML: - [[Tên]] không ngoặc kép → [['Tên']]
+        value = value[0]
+    if isinstance(value, list):
+        return ""
+    s = str(value or "").strip()
+    if s.startswith("[[") and s.endswith("]]"):
+        s = s[2:-2]
+    s = s.split("|", 1)[0].split("#", 1)[0].strip().rsplit("/", 1)[-1]
+    if s.lower().endswith(".md"):
+        s = s[:-3]
+    return nfc(s).casefold()
 
 
 class Index:
@@ -202,14 +217,18 @@ class Index:
         rows = self.people_notes(key)
         return Path(rows[0]["path"]).stem if rows else None
 
-    def meetings_with(self, keys: set[str], names: list[str], limit: int = 20) -> list[sqlite3.Row]:
-        """Biên bản có người này: attendees chứa mã người, hoặc thân nhắc tên (trong bảng bí danh)."""
+    def meetings_with(self, keys: set[str], names: list[str], limit: int = 20,
+                      stems: set[str] | None = None) -> list[sqlite3.Row]:
+        """Biên bản có người này: attendees chứa mã người hoặc [[liên kết]] tới hồ sơ / danh bạ của người đó (stems:
+        tên file), hoặc thân nhắc tên (trong bảng bí danh)."""
         out = []
         folded = [fold(n) for n in names if len(n) >= 2]
+        targets = {nfc(s).casefold() for s in stems or ()}
         for r in self._all("SELECT * FROM notes WHERE folder = '02-Meetings' ORDER BY path DESC"):
             fm = json.loads(r["fm"] or "{}")
             att = fm.get("attendees") if isinstance(fm.get("attendees"), list) else []
-            hit = any(str(a).strip() in keys for a in att) or any(k in (r["body"] or "") for k in keys)
+            hit = (any(str(a).strip() in keys or link_target(a) in targets for a in att)
+                   or any(k in (r["body"] or "") for k in keys))
             if not hit and folded:
                 fb = fold(r["body"] or "")
                 hit = any(re.search(r"(?<![\w])" + re.escape(n) + r"(?![\w])", fb) for n in folded)

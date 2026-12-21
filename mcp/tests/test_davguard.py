@@ -131,3 +131,13 @@ def test_upstream_down_is_502():
         assert _req(g.server_address, "GET", "/obsidian-kb/")[0] == 502
     finally:
         g.shutdown()
+
+
+def test_directory_folder_protected_files_inside_free():
+    from obsidian_kb.davguard import blocked
+    from urllib.parse import quote
+    d = "/obsidian-kb/01-People/" + quote("_Danh bạ")
+    assert blocked("DELETE", d, None, "obsidian-kb") == "01-People/_Danh bạ"
+    assert blocked("DELETE", d + "/", None, "obsidian-kb") == "01-People/_Danh bạ"
+    assert blocked("MOVE", d, "/obsidian-kb/x", "obsidian-kb") == "01-People/_Danh bạ"
+    assert blocked("DELETE", d + "/" + quote("anh Hùng.md"), None, "obsidian-kb") is None

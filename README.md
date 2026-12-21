@@ -138,11 +138,29 @@ Sửa ở bảng bí danh comm-radar (thêm tên đó vào người đúng), ho�
 `/healthz` báo `people.unlinked` (chỉ số đếm).
 
 **Vùng máy quản lý**: mọi đường dẫn có thành phần bắt đầu bằng `_` (vd `01-People/_Chưa nhận ra.md`) do máy chủ tự viết
-lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè).
+lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè) — trừ tick
+duyệt ở `_Gợi ý hồ sơ.md` và viết vào file `_Danh bạ/` để lập hồ sơ.
+
+## Gõ tên là ra người (danh bạ gợi ý tên)
+
+Trong mọi ghi chú, gõ `[[` rồi vài chữ của tên: Obsidian gợi ý theo tên file và `aliases`. Để người CHƯA có hồ sơ cũng
+hiện ra, luồng nền (`mcp/obsidian_kb/directory.py`, cùng nhịp 5 phút với gắn mã) dựng `01-People/_Danh bạ/<tên thường
+gọi>.md` cho người có tin nhắn trong 90 ngày (comm-radar `GET /internal/people/recent`, cùng token bảng bí danh, chỉ trả
+mã người + ngày; tên / cách gọi lấy từ bảng bí danh đã có). File danh bạ đã có `person_key` + `aliases` (mọi cách gọi)
+và các mục của mẫu hồ sơ.
+
+- `attendees` của biên bản: gõ `[[` trong ô thuộc tính để chọn người; `get_person_dossier` nhận ra biên bản qua liên kết
+  (cả `[[Tên|hiện khác]]`), mã người hay tên trong thân. `create_meeting_note` của trợ lý cũng ghi `attendees` dạng
+  `[[Tên]]`.
+- Muốn lập hồ sơ cho người đó: viết thẳng vào file danh bạ (một ý dưới mục bất kỳ, hoặc điền ngày sinh). Ngừng sửa
+  30 phút → máy chuyển nguyên văn thành `01-People/<tên>.md` (đã có mã người). Liên kết `[[Tên]]` cũ vẫn đúng.
+- Người đã có hồ sơ hoặc quá 90 ngày không liên lạc: máy xoá file danh bạ chưa ai viết vào. Xoá một file danh bạ = bỏ
+  người đó, không tạo lại (danh sách bỏ ở `KB_DATA_DIR/directory.json`). Không xoá được cả thư mục `_Danh bạ`.
+- Trùng tên với ghi chú khác → file mang thêm bí danh (`<tên> NG-…`). `/healthz` báo `people.directory` (số đếm).
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
-`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `99-Templates` và chính thư mục vault: davguard
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `99-Templates`, `01-People/_Danh bạ` và chính thư mục vault: davguard
 (`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc

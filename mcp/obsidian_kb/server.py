@@ -28,6 +28,7 @@ from starlette.routing import Route
 
 from .aliases import AliasUnavailable, SharedAliases
 from .autolink import NONE_VALUES, AutoLinker, NameMatcher, match_url
+from .directory import Directory, RecentPeople, recent_url
 from .config import Settings
 from .dates import upcoming
 from .index import Index, window
@@ -79,9 +80,27 @@ Lỗi "đã đổi từ lần đọc trước": chủ vừa sửa trên iPhone �
 class Ctx:
     def __init__(self, settings: Settings, vault: Vault, index: Index, aliases: SharedAliases,
                  linker: AutoLinker | None = None, store: SuggestionStore | None = None,
-                 reviewer: Reviewer | None = None):
+                 reviewer: Reviewer | None = None, directory: Directory | None = None):
         self.settings, self.vault, self.index, self.aliases = settings, vault, index, aliases
-        self.linker, self.store, self.reviewer = linker, store, reviewer
+        self.linker, self.store, self.reviewer, self.directory = linker, store, reviewer, directory
+
+    def stem_of(self, m: Masker, key: str) -> str | None:
+        """Tên file để viết [[liên kết]] tới người: hồ sơ 01-People (cả hồ sơ còn mang mã cũ đã gộp), không có thì
+        file danh bạ gợi ý tên."""
+        rows = _person_rows(self, m, key)
+        if rows:
+            return Path(rows[0]["path"]).stem
+        if self.directory is None:
+            return None
+        st = self.directory.stems()
+        return next((st[k] for k in _keys_for(m, key) if k in st), None)
+
+    def stems_for(self, keys: set[str]) -> set[str]:
+        out = {Path(r["path"]).stem for k in keys for r in self.index.people_notes(k)}
+        if self.directory is not None:
+            st = self.directory.stems()
+            out |= {st[k] for k in keys if k in st}
+        return out
 
     def masker(self) -> Masker:
         return Masker(self.aliases.table())
@@ -288,7 +307,7 @@ def build_read(ctx: Ctx) -> MCPServer:
             fm, body = split_frontmatter(text)
             notes.append({"path": m.mask(r["path"]), "version": version, "frontmatter": m.mask_value(fm),
                           "text": _clip(m.mask(body), 15000)})
-        meetings = ctx.index.meetings_with(keys, [*e.names, e.display])
+        meetings = ctx.index.meetings_with(keys, [*e.names, e.display], stems=ctx.stems_for(keys))
         return {"note": DATA_NOTE, "person": e.alias, "people_notes": notes,
                 "meetings": [_row_view(m, r, ctx.settings.tz) for r in meetings],
                 "hint": "Thông tin cá nhân (sở thích, gia đình, khẩu vị, ngày kỷ niệm), phong cách, hoạt động nằm trong hồ sơ."
@@ -342,8 +361,8 @@ def build_write(ctx: Ctx) -> MCPServer:
         ctx.index.refresh(force=True)
 
         def link(key: str) -> str | None:
-            rows = _person_rows(ctx, m, key)
-            return Path(rows[0]["path"]).stem if rows else None
+            # chưa có hồ sơ: liên kết tới file danh bạ (cùng tên file với hồ sơ sau này → liên kết vẫn đúng)
+            return ctx.stem_of(m, key)
 
         return lambda text: m.unmask(text, link)
 
@@ -399,7 +418,9 @@ def build_write(ctx: Ctx) -> MCPServer:
         for a in attendees or []:
             e = m.entry_for(a)
             if e is not None and e.key:
-                keys.append(m.table.current_key(e.key))
+                key = m.table.current_key(e.key)
+                stem = ctx.stem_of(m, key)
+                keys.append(f"[[{stem}]]" if stem else key)     # liên kết như chủ gõ [[ trong Obsidian
             shown.append(w(a))
         clean_title = safe_filename(m.unmask(title))        # tên file / H1: tên thường gọi, KHÔNG wikilink
         fm = {"date": d.isoformat(), "type": kind, "attendees": keys, "tags": []}
@@ -573,6 +594,10 @@ def create_app(ctx: Ctx):
         last = ctx.linker.last if ctx.linker else None
         people = {"enabled": ctx.linker is not None,
                   "unlinked": None if last is None else len(last.unresolved)}    # chỉ số đếm, không tên
+        if ctx.directory is not None:
+            d = ctx.directory.last
+            people["directory"] = None if d is None else {"total": d.total, "waiting": d.waiting,
+                                                          "conflict": d.conflict}
         if ctx.store is not None:
             people["suggestions"] = await anyio.to_thread.run_sync(ctx.store.counts)
         return JSONResponse({"ok": table and ctx.vault.root.is_dir(), "aliases": table, "vault": ctx.vault.root.is_dir(),
@@ -623,7 +648,7 @@ def create_app(ctx: Ctx):
     async def background_loop() -> None:
         await anyio.sleep(20)                       # để MCP lên trước
         while True:
-            for job in (ctx.linker, ctx.reviewer):
+            for job in (ctx.linker, ctx.reviewer, ctx.directory):
                 if job is not None:
                     await anyio.to_thread.run_sync(job.tick)
             await anyio.sleep(s.autolink_interval_s or 300)
@@ -631,7 +656,7 @@ def create_app(ctx: Ctx):
     @asynccontextmanager
     async def lifespan(_app):
         async with read_mcp.session_manager.run(), write_mcp.session_manager.run(), anyio.create_task_group() as tg:
-            if ctx.linker is not None or ctx.reviewer is not None:
+            if ctx.linker is not None or ctx.reviewer is not None or ctx.directory is not None:
                 tg.start_soon(background_loop)
             yield
             tg.cancel_scope.cancel()
@@ -663,7 +688,12 @@ def make_ctx(settings: Settings) -> Ctx:
     if settings.internal_token:                  # chưa nối comm-radar → không có gợi ý, không tạo file duyệt
         store = SuggestionStore(settings.data_dir / "suggestions.sqlite")
         reviewer = Reviewer(vault, index, store, aliases.table, quiet_s=settings.autolink_quiet_s)
-    return Ctx(settings, vault, index, aliases, linker, store, reviewer)
+    directory = None
+    url = recent_url(settings.aliases_url)
+    if settings.autolink_interval_s > 0 and url:       # danh bạ gợi ý tên: cùng nhịp, cùng khoảng chờ với gắn mã
+        directory = Directory(vault, index, aliases.table, RecentPeople(url, settings.aliases_token),
+                              settings.data_dir / "directory.json", quiet_s=settings.autolink_quiet_s)
+    return Ctx(settings, vault, index, aliases, linker, store, reviewer, directory)
 
 
 def main() -> None:
