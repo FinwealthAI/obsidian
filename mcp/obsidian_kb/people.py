@@ -4,6 +4,18 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable
+from typing import Any
+
+SECTIONS = ["Thông tin cá nhân", "Phong cách làm việc", "Điểm mạnh / điểm yếu", "Lịch sử hợp tác", "Hoạt động",
+            "Chiến lược quan hệ", "Ghi chú"]
+
+
+def new_dossier(key: str, label: str, names: list[str], today: str) -> tuple[dict[str, Any], str]:
+    """Frontmatter + thân hồ sơ mới theo mẫu Người.md (key rỗng → để máy tự gắn mã sau)."""
+    aliases = list(dict.fromkeys([label, *names]))
+    fm = {"person_key": key or None, "aliases": aliases, "role": "", "birthday": "", "anniversaries": [],
+          "updated": today}
+    return fm, f"# {label}\n\n" + "".join(f"## {s}\n\n" for s in SECTIONS)
 
 
 def edit_section(body: str, section: str, fn: Callable[[str], str]) -> str:
@@ -26,3 +38,15 @@ def append_line(sect: str, line: str) -> str:
     head = sect.rstrip()                                    # rstrip bỏ cả "\r"
     head = "\n\n" + head.lstrip("\r\n") if head.strip() else "\n"     # luôn một dòng trống sau tiêu đề mục
     return head + "\n- " + line.replace("\n", "\n  ") + "\n\n"
+
+
+def _norm(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def append_once(sect: str, line: str) -> str:
+    """Như append_line nhưng bỏ qua khi mục đã có đúng dòng đó (chạy lại / nhập lại không nhân đôi)."""
+    want = _norm(line)
+    if any(_norm(x.strip()[2:]) == want for x in sect.splitlines() if x.strip().startswith("- ")):
+        return sect
+    return append_line(sect, line)

@@ -32,7 +32,7 @@ from typing import Any
 from .aliases import AliasTable
 from .dates import anniversaries, month_day
 from .index import PERSON_KEY_RE, Index, fold
-from .people import append_line, edit_section
+from .people import append_once, edit_section
 from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, join_frontmatter, split_frontmatter
 
 log = logging.getLogger(__name__)
@@ -225,7 +225,7 @@ def apply_items(text: str, items: list[sqlite3.Row]) -> str:
                 fm["birthday"] = r["day"]
                 fm_changed = True
             elif cur != month_day(r["day"]):
-                body = edit_section(body, "Ghi chú", lambda s, r=r: append_line(s, f"Gợi ý ngày sinh khác: {r['day']}"))
+                body = edit_section(body, "Ghi chú", lambda s, r=r: append_once(s, f"Gợi ý ngày sinh khác: {r['day']}"))
         elif r["kind"] == "anniversary":
             lst = fm.get("anniversaries")
             lst = list(lst) if isinstance(lst, list) else ([lst] if lst else [])
@@ -234,9 +234,9 @@ def apply_items(text: str, items: list[sqlite3.Row]) -> str:
                 fm["anniversaries"] = lst
                 fm_changed = True
         elif r["kind"] == "style":
-            body = edit_section(body, "Phong cách làm việc", lambda s, r=r: append_line(s, r["value"]))
+            body = edit_section(body, "Phong cách làm việc", lambda s, r=r: append_once(s, r["value"]))
         else:
-            body = edit_section(body, "Thông tin cá nhân", lambda s, r=r: append_line(s, _line(r)))
+            body = edit_section(body, "Thông tin cá nhân", lambda s, r=r: append_once(s, _line(r)))
     if fm_changed or not m:
         return join_frontmatter(fm, body) if (fm or fm_changed) else body
     return text[:m.end()] + body

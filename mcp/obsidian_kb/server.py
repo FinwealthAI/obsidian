@@ -32,6 +32,7 @@ from .config import Settings
 from .dates import upcoming
 from .index import Index, window
 from .masking import Masker
+from .people import SECTIONS as PEOPLE_SECTIONS
 from .people import append_line, edit_section
 from .suggest import Invalid, Reviewer, SuggestionStore, accept, followed_keys
 from .vault import Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
@@ -44,6 +45,7 @@ MeetingKind = Literal["họp", "gọi", "gặp"]
 Section = Literal["Thông tin cá nhân", "Phong cách làm việc", "Điểm mạnh / điểm yếu", "Lịch sử hợp tác", "Hoạt động",
                   "Chiến lược quan hệ", "Ghi chú"]
 SECTIONS = list(Section.__args__)
+assert SECTIONS == PEOPLE_SECTIONS
 MAX_TEXT = 20000
 MAX_INBOX = 2000
 HISTORY = "## Lịch sử thay đổi"

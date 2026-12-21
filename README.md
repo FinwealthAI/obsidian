@@ -117,6 +117,14 @@ LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng 
   (Thông tin cá nhân / Phong cách làm việc / `birthday` / `anniversaries`) khi hồ sơ đứng yên 30 phút. File duyệt chỉ
   viết lại khi đứng yên 5 phút và không đổi kể từ lúc máy đọc tick. `/healthz` → `people.suggestions` (số đếm).
 
+### Chuyển hồ sơ cũ từ comm-radar (một lần)
+
+1. `comm-radar/.env`: `PROFILE_EXPORT_TOKEN=<≥ 32 ký tự>` → khởi động lại comm-radar.
+2. `deploy/import-profiles.sh --dry-run` (hỏi token ẩn) → xem số người, hồ sơ sẽ tạo / ghi thêm, người chưa có mã.
+3. `deploy/import-profiles.sh` → ghi thật (mỗi hồ sơ một commit "nhập hồ sơ từ comm-radar"; chạy lại không nhân đôi;
+   hồ sơ đang bị sửa thì bỏ qua, chạy lại sau). Gợi ý chưa duyệt / đã bỏ chỉ chuyển khi đã bật `KB_INTERNAL_TOKEN`.
+4. Kiểm trên Obsidian, rồi xoá `PROFILE_EXPORT_TOKEN` khỏi comm-radar.
+
 ## Tự gắn mã người (không phải gõ `ng-…`)
 
 Chủ tạo `01-People/<tên người>.md` (tên như trong comm-radar; thêm `aliases:` nếu hay gọi cách khác). Luồng nền của MCP
