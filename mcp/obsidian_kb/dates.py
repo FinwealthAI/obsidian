@@ -11,9 +11,10 @@ import re
 from datetime import date, datetime
 from typing import Any
 
-_DMY = re.compile(r"^\s*(\d{1,2})\s*[/.]\s*(\d{1,2})(?:\s*[/.]\s*(\d{4}))?\s*$")
+_DMY = re.compile(r"^\s*(\d{1,2})\s*[/.-]\s*(\d{1,2})(?:\s*[/.-]\s*(\d{4}))?\s*$")
 _YMD = re.compile(r"^\s*(\d{4})-(\d{1,2})-(\d{1,2})\s*$")
-_ANNIV = re.compile(r"^\s*(\d{1,2}\s*[/.]\s*\d{1,2}(?:\s*[/.]\s*\d{4})?|\d{4}-\d{1,2}-\d{1,2})\s*[:\-–—]?\s*(.*)$")
+# YYYY-MM-DD trước; DD/MM[/YYYY] không cho khoảng trắng quanh "-" để không nuốt gạch nối của phần mô tả
+_ANNIV = re.compile(r"^\s*(\d{4}-\d{1,2}-\d{1,2}|\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{4})?)\s*[:\-–—]?\s*(.*)$")
 
 
 def month_day(value: Any) -> tuple[int, int] | None:
@@ -52,8 +53,15 @@ def anniversaries(value: Any) -> list[tuple[tuple[int, int], str]]:
     items = value if isinstance(value, list) else [value] if value else []
     out = []
     for it in items:
-        if isinstance(it, dict):
+        if isinstance(it, dict) and "date" in it:
             md, note = month_day(it.get("date")), str(it.get("note") or it.get("mô tả") or "")
+        elif isinstance(it, dict):
+            # "- 20/10: ngày cưới" không ngoặc kép → YAML đọc thành {"20/10": "ngày cưới"} (khoá có thể là date)
+            for k, v in it.items():
+                md = month_day(k)
+                if md:
+                    out.append((md, " ".join(str(v or "").split())[:120]))
+            continue
         else:
             m = _ANNIV.match(str(it if not isinstance(it, date) else it.isoformat()))
             md, note = (month_day(m[1]), m[2]) if m else (month_day(it), "")

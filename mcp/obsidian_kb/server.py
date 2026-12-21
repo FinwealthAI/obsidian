@@ -1,6 +1,6 @@
 """MCP của obsidian-kb: Streamable HTTP tại /mcp, 127.0.0.1:8750.
 
-Bearer MCP_READ_TOKEN → server ĐỌC (search_notes, read_note, list_notes, get_person_dossier).
+Bearer MCP_READ_TOKEN → server ĐỌC (search_notes, read_note, list_notes, get_person_dossier, get_upcoming_dates).
 Bearer MCP_AUTH_TOKEN → server GHI (append_inbox, create_meeting_note, upsert_policy, update_person_note); trống = tắt.
 Mọi chữ trả ra đi qua Masker (bảng bí danh comm-radar); chưa từng có bảng → không trả nội dung. Chữ ghi vào nhận bí danh,
 đổi về tên thường gọi. Log chỉ ghi tên tool, số đếm, trạng thái.
@@ -27,7 +27,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import Route
 
 from .aliases import AliasUnavailable, SharedAliases
-from .autolink import AutoLinker, NameMatcher, match_url
+from .autolink import NONE_VALUES, AutoLinker, NameMatcher, match_url
 from .config import Settings
 from .dates import upcoming
 from .index import Index, window
@@ -475,7 +475,8 @@ def build_write(ctx: Ctx) -> MCPServer:
             rel = f"01-People/{safe_filename(e.label)}.md"
             other = ctx.index.note(rel) if ctx.vault.exists(rel) else None
             if ctx.vault.exists(rel) and (other is None or other["person_key"] != key):
-                if other is not None and not other["person_key"]:
+                marked = str(json.loads(other["fm"] or "{}").get("person_key") or "").strip().lower() if other else ""
+                if other is not None and not other["person_key"] and marked not in NONE_VALUES:
                     return {"ok": False, "error": f"đã có hồ sơ {m.mask(rel)} chưa gắn mã người: máy tự gắn sau khi chủ "
                                                   "ngừng sửa 30 phút — thử lại sau, hoặc nhắc chủ kiểm"}
                 rel = f"01-People/{safe_filename(e.label + ' ' + e.alias)}.md"

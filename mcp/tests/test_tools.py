@@ -56,7 +56,7 @@ def test_no_alias_table_blocks_content(ctx, read, notes):
     ctx.aliases = FakeAliases(None)
     for tool, kw in (("list_notes", {}), ("search_notes", {"query": "hoàn ứng"}),
                      ("read_note", {"path": "03-Policies/Quy trình hoàn ứng.md"}),
-                     ("get_person_dossier", {"person": "NG-HUNGA"})):
+                     ("get_person_dossier", {"person": "NG-HUNGA"}), ("get_upcoming_dates", {})):
         out = read(tool, **kw)
         assert out["ok"] is False and "bí danh" in out["error"] and "hoàn ứng" not in str(out.get("notes", ""))
 
@@ -226,3 +226,22 @@ def test_month_day_parsing():
     assert month_day("12/05/1990") == (5, 12) and month_day("12/05") == (5, 12) and month_day(date(1990, 5, 12)) == (5, 12)
     assert month_day("1990-05-12") == (5, 12) and month_day("31/02") is None and month_day("abc") is None
     assert days_until((2, 29), date(2027, 2, 1)) == 27            # năm không nhuận → 28/02
+
+
+def test_upcoming_dates_unquoted_yaml_forms(ctx, read, monkeypatch):
+    from datetime import date
+    # đúng như chủ gõ theo mẫu, KHÔNG ngoặc kép: YAML đọc thành dict, khoá có thể là date
+    _put(ctx, "01-People/Hùng.md", f"---\nperson_key: {KEY_HUNG}\nbirthday: 24-12\nanniversaries:\n"
+         "  - 20/12: ngày cưới\n  - 2020-12-30: mở công ty\n  - 25/12/2015 - vào nghề\n---\n# Hùng\n")
+    monkeypatch.setattr(type(ctx), "today", lambda self: date(2026, 12, 19))
+    out = read("get_upcoming_dates", days=14)
+    assert [(d["kind"], d["day"], d["note"]) for d in out["dates"]] == [
+        ("kỷ niệm", "20/12", "ngày cưới"), ("sinh nhật", "24/12", ""), ("kỷ niệm", "25/12", "vào nghề"),
+        ("kỷ niệm", "30/12", "mở công ty")]
+    assert read("search_notes", query="Hùng")["count"] >= 0        # chỉ mục không sập vì khoá date
+
+
+def test_existing_none_marked_file_is_someone_else(ctx, write):
+    _put(ctx, "01-People/chị Lan.md", "---\nperson_key: none\n---\n# chị Lan hàng xóm\n")
+    out = write("update_person_note", person="NG-LANBB", section="Ghi chú", text="x")
+    assert out["ok"] and (ctx.vault.root / "01-People/chị Lan NG-LANBB.md").exists()

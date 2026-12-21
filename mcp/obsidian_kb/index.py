@@ -65,8 +65,18 @@ def title_of(rel: str, fm: dict[str, Any], body: str) -> str:
     return (m.group(1).strip() if m else "") or Path(rel).stem
 
 
+def _plain(v: Any) -> Any:
+    """YAML có thể cho khoá dict là date / số (vd "- 2020-10-20: ngày cưới"): json.dumps chỉ đổi giá trị, không đổi khoá."""
+    if isinstance(v, dict):
+        return {(k.isoformat() if hasattr(k, "isoformat") else str(k)): _plain(x) for k, x in v.items()}
+    if isinstance(v, list):
+        return [_plain(x) for x in v]
+    return v
+
+
 def _fm_json(fm: dict[str, Any]) -> str:
-    return json.dumps(fm, ensure_ascii=False, default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v))
+    return json.dumps(_plain(fm), ensure_ascii=False,
+                      default=lambda v: v.isoformat() if hasattr(v, "isoformat") else str(v))
 
 
 class Index:
