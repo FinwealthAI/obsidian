@@ -76,6 +76,18 @@ Vì không đồng bộ cấu hình, đặt tay MỘT lần trên iPhone: Settin
 
 Kiểm script: `deploy/selftest.sh` (thư mục tạm, không đụng vault thật).
 
+## Tự deploy
+
+Sửa ở `~/dev/obsidian-kb` rồi push `main`; CI (`.github/workflows/test.yml`) xanh thì đẩy nhánh `ci-passed`, máy chạy tự
+kéo về (`deploy/auto-deploy.sh`), chạy pytest, khởi động lại đúng dịch vụ, hỏng thì quay lại bản cũ. Cài một lần bằng
+crontab của user chạy dịch vụ:
+
+```
+* * * * * $HOME/workspace/obsidian-kb/deploy/auto-deploy.sh >>"$HOME/.local/state/obsidian-kb-deploy.log" 2>&1
+```
+
+Lệnh tay: `deploy/auto-deploy.sh status | dry-run | retry | pause | resume`. Kiểm script: `deploy/autodeploy-test.sh`.
+
 ## MCP (`mcp/`)
 
 | Token | Tool |

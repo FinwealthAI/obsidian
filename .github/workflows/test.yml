@@ -1,0 +1,41 @@
+# Chạy test mỗi lần push / pull request. Xanh trên main thì đẩy nhánh ci-passed: deploy/auto-deploy.sh chỉ deploy tới đó.
+name: test
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq age
+      - run: python -m pip install -q -e 'mcp[dev]'
+      - run: python -m pytest -q
+        working-directory: mcp
+      - run: python -m pyflakes mcp/obsidian_kb
+      - run: deploy/selftest.sh
+      - run: deploy/autodeploy-test.sh
+  ci-passed:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: ci-passed
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Đẩy ci-passed tới commit này
+        run: |
+          if git fetch -q origin ci-passed && ! git merge-base --is-ancestor FETCH_HEAD "$GITHUB_SHA"; then
+            echo "ci-passed đã ở commit mới hơn — bỏ qua"; exit 0
+          fi
+          git push origin "$GITHUB_SHA:refs/heads/ci-passed"
