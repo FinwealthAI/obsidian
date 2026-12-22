@@ -1,6 +1,9 @@
 # Bí mật và dữ liệu — KHÔNG BAO GIỜ commit (vault mặc định nằm ngoài repo: ~/obsidian-kb-data)
 .env
+.env.*
 *.env
+!.env.example
+!*.env.example
 data/
 *.age
 *.htpasswd
