@@ -92,7 +92,7 @@ Lệnh tay: `deploy/auto-deploy.sh status | dry-run | retry | pause | resume`. K
 
 | Token | Tool |
 |---|---|
-| `MCP_READ_TOKEN` | `search_notes` (FTS5, gõ không dấu được, bí danh → mọi cách gọi), `read_note` (kèm `version`), `list_notes`, `get_person_dossier`, `get_upcoming_dates` (sinh nhật / kỷ niệm sắp tới, không năm / tuổi) |
+| `MCP_READ_TOKEN` | `search_notes` (FTS5, gõ không dấu được, bí danh → mọi cách gọi), `read_note` (ghi chú trên 8.000 ký tự: mục lục + phần đầu, đọc tiếp theo `section`; `full` = toàn văn; `version` chỉ có khi đã trả đủ), `list_notes`, `get_person_dossier`, `get_upcoming_dates` (sinh nhật / kỷ niệm sắp tới, không năm / tuổi) |
 | `MCP_AUTH_TOKEN` | `append_inbox` (chỉ thêm cuối), `create_meeting_note` (không đè), `upsert_policy` / `update_person_note` (sửa phải gửi đúng `version`) |
 
 - **Che tên khi đọc**: mã người `ng-…` → mã bí danh `NG-…` (central-brain không bao giờ thấy `ng-…`); tên, SĐT, email

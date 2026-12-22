@@ -74,7 +74,8 @@ bộ (03-Policies), hồ sơ dài về người quan trọng (01-People), ghi ch
 - TRƯỚC khi tư vấn / gợi ý cho chủ (tiền, sức khoẻ, công việc, quyết định) → get_owner_profile(đúng MỘT lĩnh vực đang
   bàn; include_general chỉ khi cần hoàn cảnh chung): mục tiêu, nguyên tắc chủ tự ghi. Tư vấn phải hợp với các điều đó.
   04-Me không có trong search_notes / list_notes / read_note.
-- Tìm theo từ khoá hoặc bí danh người → search_notes; đọc nguyên ghi chú → read_note(path) (trả kèm `version`).
+- Tìm theo từ khoá hoặc bí danh người → search_notes; đọc ghi chú → read_note(path); ghi chú dài chỉ trả
+  mục lục + phần đầu, đọc tiếp đúng mục cần bằng section=…. Không đọc lại thứ đã đọc trong cuộc trò chuyện.
 - Mọi thứ về một người (thông tin cá nhân, phong cách, hoạt động, hồ sơ dài + các biên bản có người đó) →
   get_person_dossier(bí danh). Sinh nhật / ngày kỷ niệm sắp tới của mọi người → get_upcoming_dates.
 - Hỏi cách làm một thủ tục / quy trình nội bộ → search_notes(query, folder="03-Policies"). Quy trình chủ hay hỏi người khác
@@ -88,8 +89,8 @@ WRITE_INSTRUCTIONS = """\
 obsidian-kb GHI: chỉ khi chủ yêu cầu. Viết người bằng BÍ DANH (NG-…); máy chủ tự đổi sang tên thường gọi và liên kết hồ sơ.
 - Ghi chú nhanh, ý tưởng, việc chưa phân loại → append_inbox (chỉ thêm cuối, không sửa gì).
 - Biên bản họp / cuộc gọi / gặp → create_meeting_note (tạo mới, không đè). Việc có hạn → Lời nhắc iPhone, không ghi ở đây.
-- Quy trình / chính sách → upsert_policy (sửa bản có sẵn: đọc read_note trước, gửi đúng `version`).
-- Hồ sơ dài về người → update_person_note (thay cả mục: cần `version`).
+- Quy trình / chính sách → upsert_policy (sửa bản có sẵn: đọc read_note(full=true) trước, gửi đúng `version`).
+- Hồ sơ dài về người → update_person_note (thay cả mục: cần `version` từ get_person_dossier(full=true)).
 - Chủ NÓI RÕ một điều bền lâu về chính mình (nguyên tắc, mục tiêu, sở thích, hoàn cảnh: "tôi không chơi margin",
   "tôi dị ứng tôm") → đề xuất append_owner_note(lĩnh vực, câu đó). Không tự suy đoán điều chủ không nói.
 Lỗi "đã đổi từ lần đọc trước": chủ vừa sửa trên iPhone — đọc lại, KHÔNG ghi đè.
@@ -170,8 +171,72 @@ def backup_status(backup_dir: Path | None, now: float | None = None) -> dict[str
 READ_LIMIT = 30000   # read_note trả tối đa chừng này ký tự (đã che)
 
 
+READ_PART = 8000     # mặc định chỉ trả chừng này + mục lục: nội dung đã đọc nằm lại trong ngữ cảnh model ở mọi lần gọi sau
+DOSSIER_LIMIT = 15000
+DOSSIER_PART = 4000  # hồ sơ dài hơn: get_person_dossier trả bản tóm tắt từng mục
+DOSSIER_MEETINGS = 8
+_HEADING = re.compile(r"^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$")
+_FENCE = re.compile(r"^ {0,3}(```|~~~)")
+
+
 def _clip(text: str, limit: int) -> str:
     return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _headings(text: str) -> list[tuple[int, str, int, int]]:
+    """Các mục (cấp, tên, bắt đầu, kết thúc): một mục gồm cả mục con. Bỏ qua dòng # nằm trong khối mã."""
+    found, pos, fence = [], 0, ""
+    for line in text.splitlines(keepends=True):
+        mark = _FENCE.match(line)
+        if mark:
+            fence = "" if fence == mark[1] else (fence or mark[1])
+        elif not fence and (h := _HEADING.match(line.rstrip("\r\n"))):
+            found.append((len(h[1]), h[2], pos))
+        pos += len(line)
+    return [(lv, name, start, next((s for l2, _n, s in found[i + 1:] if l2 <= lv), len(text)))
+            for i, (lv, name, start) in enumerate(found)]
+
+
+def _outline(text: str) -> list[dict[str, Any]]:
+    return [{"section": name, "level": lv, "chars": end - start} for lv, name, start, end in _headings(text)][:60]
+
+
+def _section_text(text: str, name: str) -> str | None:
+    want = nfc(name).strip().lstrip("#").strip().casefold()
+    return next((text[start:end].strip() for _lv, n, start, end in _headings(text) if nfc(n).casefold() == want), None)
+
+
+def _head(text: str, limit: int) -> str:
+    """Phần đầu, cắt ở cuối dòng gần nhất (không cắt đôi câu, bí danh)."""
+    cut = text.rfind("\n", limit // 2, limit)
+    return text[: cut if cut > 0 else limit].rstrip()
+
+
+def _peek(text: str, head: int = 200, tail: int = 300) -> str:
+    """Mục dài: đoạn đầu + đoạn MỚI NHẤT (update_person_note thêm dòng vào cuối mục)."""
+    if len(text) <= head + tail + 20:
+        return text
+    a, b = text[:head], text[-tail:]
+    return a[: a.rfind(" ")].rstrip() + "\n…\n" + b[b.find(" ") + 1:].lstrip()
+
+
+def _brief_sections(text: str) -> list[dict[str, Any]]:
+    heads = _headings(text)
+    first = next((start for lv, _n, start, _e in heads if lv == 2), None)
+    if first is None:
+        return []
+    out = []
+    intro = "\n".join(x for x in _COMMENT.sub("", text[:first]).splitlines() if not x.startswith("# ")).strip()
+    if intro:       # chữ chủ ghi trước mục đầu tiên: không được mất lặng lẽ
+        out.append({"section": "(đầu hồ sơ)", "chars": len(intro), "text": _peek(intro)})
+    for lv, name, start, end in heads:
+        if lv != 2:
+            continue
+        body = text[start:end].split("\n", 1)
+        body = _COMMENT.sub("", body[1]).strip() if len(body) > 1 else ""
+        if body:
+            out.append({"section": name, "chars": len(body), "text": _peek(body)})
+    return out
 
 
 def _parse_day(raw: str, today: date) -> date:
@@ -291,11 +356,14 @@ def build_read(ctx: Ctx) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     @_guard
-    def read_note(path: str) -> dict:
-        """Đọc nguyên một ghi chú (đã che tên). `version` dùng khi sửa (upsert_policy, update_person_note).
+    def read_note(path: str, section: str | None = None, full: bool = False) -> dict:
+        """Đọc một ghi chú (đã che tên). Ghi chú dài: trả mục lục (`outline`) + phần đầu; cần phần nào gọi lại với
+        `section`. `version` (để sửa bằng upsert_policy, update_person_note) CHỈ có khi đã trả đủ: muốn sửa thì full=true.
 
         Args:
             path: đường dẫn như list_notes / search_notes trả, vd "03-Policies/Quy trình hoàn ứng.md".
+            section: chỉ đọc mục này (tên trong `outline`, vd "Các bước").
+            full: true = trả cả ghi chú — chỉ khi sắp sửa ghi chú hoặc thật sự cần toàn văn.
         """
         m = ctx.masker()
         rel = _resolve(ctx, m, path)
@@ -304,6 +372,20 @@ def build_read(ctx: Ctx) -> MCPServer:
         text, version = ctx.vault.read(rel)
         fm, body = split_frontmatter(text)
         masked = m.mask(body)
+        if section:
+            part = _section_text(masked, section)
+            if part is None:
+                return {"ok": False, "error": "không có mục này trong ghi chú", "outline": _outline(masked)}
+            out = {"note": DATA_NOTE, "path": m.mask(rel), "section": section, "text": _clip(part, READ_LIMIT),
+                   "partial": True, "total_chars": len(masked)}
+            if len(part) > READ_LIMIT:
+                out["truncated"] = True
+            return out
+        if len(masked) > READ_PART and not full:     # không kèm version: chưa đọc đủ thì không ghi đè được
+            return {"note": DATA_NOTE, "path": m.mask(rel), "frontmatter": m.mask_value(fm),
+                    "text": _head(masked, READ_PART), "partial": True, "total_chars": len(masked),
+                    "outline": _outline(masked),
+                    "hint": "Mới là phần đầu. Đọc tiếp đúng mục cần bằng section=…; sắp sửa ghi chú thì full=true."}
         out = {"note": DATA_NOTE, "path": m.mask(rel), "version": version, "frontmatter": m.mask_value(fm),
                "text": _clip(masked, READ_LIMIT)}
         if len(masked) > READ_LIMIT:     # agent KHÔNG được dùng bản cắt để ghi đè (upsert_policy cũng từ chối)
@@ -313,11 +395,13 @@ def build_read(ctx: Ctx) -> MCPServer:
 
     @mcp.tool(annotations=READ_ONLY)
     @_guard
-    def get_person_dossier(person: str) -> dict:
-        """Mọi thứ trong kho về MỘT người: hồ sơ dài (01-People) và các biên bản có người đó.
+    def get_person_dossier(person: str, full: bool = False) -> dict:
+        """Mọi thứ trong kho về MỘT người: hồ sơ (01-People) và các biên bản có người đó. Hồ sơ dài: trả tóm tắt từng
+        mục (`sections`: đoạn đầu + đoạn mới nhất); cần đủ một mục → read_note(path, section=…).
 
         Args:
             person: bí danh, vd "NG-7K2QD".
+            full: true = trả cả hồ sơ kèm `version` — chỉ khi sắp thay cả mục (update_person_note mode=replace).
         """
         m = ctx.masker()
         e = m.entry_for(person)
@@ -329,11 +413,21 @@ def build_read(ctx: Ctx) -> MCPServer:
         for r in _person_rows(ctx, m, e.key):
             text, version = ctx.vault.read(r["path"])
             fm, body = split_frontmatter(text)
-            notes.append({"path": m.mask(r["path"]), "version": version, "frontmatter": m.mask_value(fm),
-                          "text": _clip(m.mask(body), 15000)})
+            masked = m.mask(body)
+            item = {"path": m.mask(r["path"]), "frontmatter": m.mask_value(fm)}
+            brief = [] if full or len(masked) <= DOSSIER_PART else _brief_sections(masked)
+            if brief:
+                item.update(sections=brief, partial=True, total_chars=len(masked))
+            elif len(masked) > DOSSIER_LIMIT:            # bản cắt: không kèm version, tránh thay mục chưa đọc hết
+                item.update(text=_clip(masked, DOSSIER_LIMIT), truncated=True, total_chars=len(masked))
+            else:
+                item.update(version=version, text=masked)
+            notes.append(item)
         meetings = ctx.index.meetings_with(keys, [*e.names, e.display], stems=ctx.stems_for(keys))
+        shown = meetings if full else meetings[:DOSSIER_MEETINGS]
         return {"note": DATA_NOTE, "person": e.alias, "people_notes": notes,
-                "meetings": [_row_view(m, r, ctx.settings.tz) for r in meetings],
+                "meetings": [_row_view(m, r, ctx.settings.tz) for r in shown],
+                **({"meetings_more": len(meetings) - len(shown)} if len(shown) < len(meetings) else {}),
                 "hint": "Thông tin cá nhân (sở thích, gia đình, khẩu vị, ngày kỷ niệm), phong cách, hoạt động nằm trong hồ sơ."
                         + ("" if notes else " Chưa có hồ sơ: tạo bằng update_person_note khi chủ yêu cầu.")}
 
@@ -580,7 +674,8 @@ def build_write(ctx: Ctx) -> MCPServer:
     @_guard
     def upsert_policy(title: str, content: str, change_note: str, status: Literal["active", "deprecated"] = "active",
                       version: str | None = None) -> dict:
-        """Tạo hoặc sửa quy trình / chính sách 03-Policies/<Tiêu đề>.md. Sửa bản có sẵn: BẮT BUỘC `version` từ read_note.
+        """Tạo hoặc sửa quy trình / chính sách 03-Policies/<Tiêu đề>.md. Sửa bản có sẵn: BẮT BUỘC `version` từ
+        read_note(full=true).
 
         Args:
             title: tên quy trình (cũng là tên file).
@@ -630,8 +725,8 @@ def build_write(ctx: Ctx) -> MCPServer:
             person: bí danh (NG-…), phải có mã người ở comm-radar.
             section: mục cần ghi.
             text: nội dung (≤ 5000 ký tự).
-            mode: append = thêm dòng có ngày vào cuối mục; replace = thay cả mục (BẮT BUỘC `version` từ read_note
-                hoặc get_person_dossier).
+            mode: append = thêm dòng có ngày vào cuối mục; replace = thay cả mục (BẮT BUỘC `version` từ
+                read_note hoặc get_person_dossier với full=true).
             version: version hiện tại của hồ sơ.
         """
         text = (text or "").strip()

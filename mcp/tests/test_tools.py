@@ -173,11 +173,53 @@ def test_update_person_note_exact_heading_and_string_aliases(ctx, write):
 
 def test_long_policy_read_is_flagged_and_not_overwritable(ctx, read, write):
     _put(ctx, "03-Policies/Dài.md", "# Dài\n\n" + ("Bước làm việc. " * 2500) + "\nĐUÔI QUAN TRỌNG\n")
-    r = read("read_note", path="03-Policies/Dài.md")
+    r = read("read_note", path="03-Policies/Dài.md", full=True)
     assert r["truncated"] is True and r["total_chars"] > 30000 and "ĐUÔI" not in r["text"]
     w = write("upsert_policy", title="Dài", content="ngắn", change_note="x", version=r["version"])
     assert w["ok"] is False and "Obsidian" in w["error"]
     assert "ĐUÔI QUAN TRỌNG" in (ctx.vault.root / "03-Policies/Dài.md").read_text()
+
+
+def test_read_note_long_returns_outline_then_section(ctx, read, write):
+    body = ("# Dài vừa\n\nTóm tắt.\n\n## Mục đích\n\n" + "Lý do của anh Hùng Mẫu. " * 200 + "\n\n## Các bước\n\n"
+            + "Bước. " * 900 + "\n\n```\n## không phải mục\n```\n\n### Chi tiết\n\nBƯỚC CUỐI\n\n## Ngoại lệ\n\nKHÔNG CÓ\n")
+    _put(ctx, "03-Policies/Dài vừa.md", body)
+    path = "03-Policies/Dài vừa.md"
+    r = read("read_note", path=path)
+    assert r["partial"] is True and "version" not in r and len(r["text"]) <= 8000 and "KHÔNG CÓ" not in r["text"]
+    assert [o["section"] for o in r["outline"]] == ["Dài vừa", "Mục đích", "Các bước", "Chi tiết", "Ngoại lệ"]
+    assert "Hùng" not in str(r) and "NG-HUNGA" in r["text"]          # vẫn che tên
+    s = read("read_note", path=path, section="## các bước")
+    assert "BƯỚC CUỐI" in s["text"] and "KHÔNG CÓ" not in s["text"] and "version" not in s
+    miss = read("read_note", path=path, section="không có")
+    assert miss["ok"] is False and len(miss["outline"]) == 5
+    # đọc một phần thì không có version → không ghi đè được
+    w = write("upsert_policy", title="Dài vừa", content="ngắn", change_note="x", version=r.get("version"))
+    assert w["ok"] is False and "BƯỚC CUỐI" in (ctx.vault.root / path).read_text()
+    f = read("read_note", path=path, full=True)
+    assert "KHÔNG CÓ" in f["text"] and len(f["version"]) == 16 and "partial" not in f
+    assert write("upsert_policy", title="Dài vừa", content="mới", change_note="x", version=f["version"])["ok"]
+
+
+def test_dossier_long_profile_is_summarised(ctx, read, write):
+    _put(ctx, f"01-People/{KEY_HUNG}.md", f"---\nperson_key: {KEY_HUNG}\n---\n# anh Hùng Mẫu\n\nBạn học cũ.\n\n## Thông tin cá nhân\n\n"
+         "<!-- hướng dẫn -->\nThích trà.\n\n## Hoạt động\n\n- 2026-01-01: ĐẦU TIÊN\n" + "- 2026-02-02: gặp anh Hùng Mẫu\n" * 200
+         + "- 2026-12-20: MỚI NHẤT\n\n## Ghi chú\n\n")
+    for i in range(12):
+        _put(ctx, f"02-Meetings/2026-03-{i + 1:02d} Gặp.md", f"---\nattendees: [{KEY_HUNG}]\n---\n# Gặp\n")
+    out = read("get_person_dossier", person="NG-HUNGA")
+    note = out["people_notes"][0]
+    assert note["partial"] is True and "version" not in note and "text" not in note
+    assert [s["section"] for s in note["sections"]] == ["(đầu hồ sơ)", "Thông tin cá nhân", "Hoạt động"]    # mục trống bỏ
+    assert [s["text"] for s in note["sections"][:2]] == ["Bạn học cũ.", "Thích trà."]
+    act = note["sections"][2]["text"]
+    assert "ĐẦU TIÊN" in act and "MỚI NHẤT" in act and len(act) < 600
+    assert len(out["meetings"]) == 8 and out["meetings_more"] == 4 and "Hùng" not in str(out)
+    w = write("update_person_note", person="NG-HUNGA", section="Hoạt động", text="đè", mode="replace")
+    assert w["ok"] is False                                          # chưa đọc đủ: không thay được mục
+    full = read("get_person_dossier", person="NG-HUNGA", full=True)
+    assert "MỚI NHẤT" in full["people_notes"][0]["text"] and full["people_notes"][0]["version"]
+    assert len(full["meetings"]) == 12 and "meetings_more" not in full
 
 
 def test_update_person_note_warns_on_duplicate_profiles(ctx, write, notes):
