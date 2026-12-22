@@ -1,8 +1,8 @@
 [Unit]
-Description=obsidian-kb: sao lưu mã hoá mỗi đêm
+Description=obsidian-kb: sao lưu mã hoá mỗi tối 23:15 (máy tạm nghỉ lúc 0:00)
 
 [Timer]
-OnCalendar=*-*-* 02:40
+OnCalendar=*-*-* 23:15
 Persistent=true
 
 [Install]

@@ -28,7 +28,7 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
   Tailscale (chỉ trong tailnet) + mật khẩu WebDAV (băm bcrypt).
 - Lịch sử: timer 5 phút chụp vào git (bỏ lượt khi có file vừa đổi trong 20 giây — iPhone đang đồng bộ dở). MCP ghi
   dùng chung khoá `vault.lock`.
-- Sao lưu mã hoá `age` mỗi đêm 02:40 vào `BACKUP_DIR`.
+- Sao lưu mã hoá `age` mỗi tối 23:15 vào `BACKUP_DIR`.
 
 ## Cấu hình (`.env`, chmod 600, không commit)
 
@@ -175,7 +175,7 @@ xoá rồi cài lại vault từ máy chủ) để đồng bộ trơn lại. Th�
 Ba lớp, từ gần đến xa:
 
 1. **Lịch sử git** (`vault.git`, chụp 5 phút + mỗi lần MCP ghi): lấy lại bản cũ của một ghi chú bị sửa / xoá nhầm.
-2. **Bản mã hoá age mỗi đêm 02:40** vào `BACKUP_DIR` (ổ khác): mất cả `~/obsidian-kb-data` vẫn còn.
+2. **Bản mã hoá age mỗi tối 23:15** vào `BACKUP_DIR` (ổ khác): mất cả `~/obsidian-kb-data` vẫn còn.
 3. **Bản mã hoá ngoài máy** (`BACKUP_RCLONE_REMOTE`): hỏng / mất máy vẫn còn. File đã mã hoá trước khi rời máy.
 
 Khoá bí mật age (`age-keygen -o …`) KHÔNG để trên máy này: cất vào trình quản lý mật khẩu / giấy; `.env` chỉ giữ khoá
