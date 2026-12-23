@@ -78,6 +78,8 @@ def split_frontmatter(text: str) -> tuple[dict[str, Any], str]:
 
 def join_frontmatter(fm: dict[str, Any], body: str) -> str:
     raw = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, default_flow_style=None).strip()
+    if raw.startswith("{") and fm:                   # mọi giá trị đều là chữ/số: PyYAML gói cả khối thành {a: b}, khó đọc và khó sửa tay
+        raw = yaml.safe_dump(fm, allow_unicode=True, sort_keys=False, default_flow_style=False).strip()
     return f"---\n{raw}\n---\n{body.lstrip(chr(10))}"
 
 

@@ -217,18 +217,20 @@ class Index:
         rows = self.people_notes(key)
         return Path(rows[0]["path"]).stem if rows else None
 
-    def meetings_with(self, keys: set[str], names: list[str], limit: int = 20,
-                      stems: set[str] | None = None) -> list[sqlite3.Row]:
+    def meetings_with(self, keys: set[str], names: list[str], limit: int = 20, stems: set[str] | None = None,
+                      attended_only: bool = False) -> list[sqlite3.Row]:
         """Biên bản có người này: attendees chứa mã người hoặc [[liên kết]] tới hồ sơ / danh bạ của người đó (stems:
-        tên file), hoặc thân nhắc tên (trong bảng bí danh)."""
+        tên file), hoặc thân nhắc tên (trong bảng bí danh). attended_only: chỉ biên bản người đó CÓ DỰ (attendees)."""
         out = []
         folded = [fold(n) for n in names if len(n) >= 2]
         targets = {nfc(s).casefold() for s in stems or ()}
         for r in self._all("SELECT * FROM notes WHERE folder = '02-Meetings' ORDER BY path DESC"):
             fm = json.loads(r["fm"] or "{}")
             att = fm.get("attendees") if isinstance(fm.get("attendees"), list) else []
-            hit = (any(str(a).strip() in keys or link_target(a) in targets for a in att)
-                   or any(k in (r["body"] or "") for k in keys))
+            hit = any(str(a).strip() in keys or link_target(a) in targets for a in att)
+            if not hit and attended_only:
+                continue
+            hit = hit or any(k in (r["body"] or "") for k in keys)
             if not hit and folded:
                 fb = fold(r["body"] or "")
                 hit = any(re.search(r"(?<![\w])" + re.escape(n) + r"(?![\w])", fb) for n in folded)

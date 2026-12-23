@@ -33,6 +33,8 @@ from .directory import Directory, RecentPeople, recent_url
 from .gaps import GapStore, topic_key
 from .gaps import Invalid as GapInvalid
 from .gaps import accept as accept_questions
+from .care import Invalid as CareInvalid
+from .care import save as save_care
 from .config import Settings
 from .dates import upcoming
 from .index import Index, window
@@ -532,6 +534,81 @@ STOPWORDS = {"cua", "cho", "ve", "cac", "nhung", "va", "voi", "trong", "the", "n
 ME_QUIET_S = 60
 
 
+# ---------------------------------------------------------------- soạn nháp trả lời (comm-radar, POST /internal/draft-context)
+STYLE_NOTE = "04-Me/Phong cách chat.md"      # ghi chú DUY NHẤT trong 04-Me được dùng để soạn nháp
+STYLE_LIMIT = 6000
+# Chỉ hai mục kể việc đã làm cùng nhau. KHÔNG lấy "Điểm mạnh / điểm yếu", "Chiến lược quan hệ", "Phong cách làm việc",
+# "Thông tin cá nhân", "Ghi chú": nhận xét riêng của chủ về người đó không được lọt vào tin gửi cho chính họ.
+DRAFT_SECTIONS = ("Lịch sử hợp tác", "Hoạt động")
+DRAFT_MEETING_SECTIONS = ("Nội dung chính", "Quyết định", "Việc phát sinh")
+DRAFT_MEETINGS = 4
+DRAFT_PART = 2500
+DRAFT_TOTAL = 8000                               # tổng lịch sử + biên bản: LLM trên máy chỉ đọc được chừng đó
+
+
+def _clean_note(m: Masker, text: str) -> str:
+    return m.mask(_COMMENT.sub("", _HIDDEN.sub("", split_frontmatter(text)[1])).strip())
+
+
+def _newest(text: str, limit: int) -> str:
+    """Phần cuối (mới nhất), cắt ở đầu dòng."""
+    if len(text) <= limit:
+        return text
+    cut = text.find("\n", len(text) - limit)
+    return text[cut + 1 if cut >= 0 else -limit:].strip()
+
+
+def _note_sections(ctx: Ctx, m: Masker, rel: str, names: tuple[str, ...]) -> str:
+    """Một ghi chú không đọc được (vừa bị xoá, đổi tên, quá lớn) thì bỏ qua ghi chú đó, không hỏng cả câu trả lời."""
+    try:
+        return _sections(_clean_note(m, ctx.vault.read(rel)[0]), names)
+    except VaultError:
+        return ""
+
+
+def _sections(text: str, names: tuple[str, ...]) -> str:
+    """Nội dung các mục `names`, bỏ mục trống."""
+    parts = []
+    for name in names:
+        body = (_section_text(text, name) or "").split("\n", 1)
+        if len(body) > 1 and body[1].strip():
+            parts.append(f"{name}:\n{_newest(body[1].strip(), DRAFT_PART)}")
+    return "\n\n".join(parts)
+
+
+def draft_context(ctx: Ctx, person_key: str) -> dict[str, Any]:
+    """Tư liệu để model TRÊN MÁY của comm-radar soạn nháp trả lời một người: phong cách chat của chủ (một ghi chú cố
+    định) + lịch sử làm việc với đúng người đó. Đã che tên; người được trả lời ghi là "người này"."""
+    m = Masker(ctx.aliases.cached_table())          # không gọi ngược comm-radar (bên đó đang chờ câu trả lời này)
+    try:
+        style = _clean_note(m, ctx.vault.read(STYLE_NOTE)[0])
+    except VaultError:
+        style = ""
+    lines = [x for x in style.splitlines() if x.strip() and not x.startswith("# ")]
+    out: dict[str, Any] = {"style": _clip("\n".join(lines), STYLE_LIMIT), "history": "", "meetings": []}
+    e = m.table.by_key(person_key) if person_key else None
+    if e is None:
+        return out
+    ctx.index.refresh()
+    # bí danh dài trước, đúng ranh giới từ: "NG-AB" không được ăn vào "NG-ABCD" của người khác
+    own = sorted({x for x in (e.alias, *e.previous_aliases) if x}, key=len, reverse=True)
+    pattern = re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, own)) + r")(?![\w-])") if own else None
+
+    def mine(text: str) -> str:
+        return pattern.sub("người này", text) if pattern else text
+
+    history = [_note_sections(ctx, m, r["path"], DRAFT_SECTIONS) for r in _person_rows(ctx, m, e.key)]
+    out["history"] = mine(_newest("\n\n".join(h for h in history if h), DRAFT_TOTAL))
+    left = DRAFT_TOTAL - len(out["history"])
+    keys = set(_keys_for(m, e.key))
+    for r in ctx.index.meetings_with(keys, [], limit=DRAFT_MEETINGS, stems=ctx.stems_for(keys), attended_only=True):
+        text = mine(_note_sections(ctx, m, r["path"], DRAFT_MEETING_SECTIONS))
+        if text and len(text) <= left:             # biên bản mới trước; hết chỗ thì thôi, không cắt giữa chừng
+            out["meetings"].append({"title": mine(m.mask(Path(r["path"]).stem)), "text": text})
+            left -= len(text)
+    return out
+
+
 def _me_rel(ctx: Ctx, domain: str) -> str:
     """File của lĩnh vực; "Sức khỏe.md" chủ tự tạo trên iPhone cũng được nhận."""
     for name in ME_VARIANTS.get(domain, (domain,)):
@@ -883,6 +960,47 @@ def create_app(ctx: Ctx):
         log.info("gợi ý hồ sơ nhận: %d mục (%d mới)", len(out), out.count("new"))
         return JSONResponse({"results": out})
 
+    async def draft_material(request):
+        if (bad := internal_ok(request)) is not None:
+            return bad
+        raw = await request.body()
+        try:
+            key = json.loads(raw.decode("utf-8")).get("person_key") if len(raw) <= 1024 else None
+        except (ValueError, AttributeError):
+            key = None
+        if not isinstance(key, str):
+            return JSONResponse({"error": "cần person_key"}, status_code=400)
+        try:
+            out = await anyio.to_thread.run_sync(lambda: draft_context(ctx, key.strip()))
+        except AliasUnavailable:
+            return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
+        except VaultError:
+            return JSONResponse({"error": "không đọc được ghi chú"}, status_code=503)
+        log.info("tư liệu soạn nháp: phong cách=%s, lịch sử=%s, %d biên bản", bool(out["style"]), bool(out["history"]),
+                 len(out["meetings"]))
+        return JSONResponse(out)
+
+    async def care_summary(request):
+        if (bad := internal_ok(request)) is not None:
+            return bad
+        raw = await request.body()
+        if len(raw) > 16 * 1024:
+            return JSONResponse({"error": "quá lớn"}, status_code=413)
+        try:
+            item = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return JSONResponse({"error": "JSON sai"}, status_code=400)
+        try:
+            result = await anyio.to_thread.run_sync(lambda: save_care(ctx.vault, ctx.index, ctx.aliases.cached_table(), item))
+        except CareInvalid as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        except AliasUnavailable:
+            return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
+        except VaultError:                          # đang chụp / sao lưu / chủ đang sửa: bên gửi thử lại sau
+            return JSONResponse({"error": "kho đang bận"}, status_code=503)
+        log.info("tổng hợp chăm sóc: %s", result)
+        return JSONResponse({"result": result})
+
     async def process_questions(request):
         if not s.internal_token or ctx.gaps is None:
             return JSONResponse({"error": "tắt"}, status_code=404)
@@ -922,7 +1040,9 @@ def create_app(ctx: Ctx):
 
     main = Starlette(routes=[Route("/healthz", healthz), Route("/internal/people", people_keys, methods=["GET"]),
                              Route("/internal/person-suggestions", person_suggestions, methods=["POST"]),
-                             Route("/internal/process-questions", process_questions, methods=["POST"])],
+                             Route("/internal/process-questions", process_questions, methods=["POST"]),
+                             Route("/internal/draft-context", draft_material, methods=["POST"]),
+                             Route("/internal/care-summary", care_summary, methods=["POST"])],
                      lifespan=lifespan)
 
     async def app(scope, receive, send):

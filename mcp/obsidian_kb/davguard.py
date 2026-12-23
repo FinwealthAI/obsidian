@@ -5,7 +5,7 @@ iPhone (Remotely Save) → tailscale serve → davguard 127.0.0.1:WEBDAV_PORT (8
 Trả 403, không chuyển cho rclone:
   - DELETE / MOVE nhắm vào gốc DAV, thư mục vault (VAULT_NAME) hoặc một thư mục hệ thống (00-Inbox, 01-People,
     02-Meetings, 03-Policies, 04-Me, 99-Templates) hoặc thư mục máy quản lý (01-People/_Danh bạ: xoá cả thư mục = máy
-    hiểu là chủ bỏ từng người, không tạo lại) — tức xoá / đổi tên cả thư mục trên giao diện Obsidian;
+    hiểu là chủ bỏ từng người, không tạo lại; 01-People/_Chăm sóc: bản tổng hợp các tuần cũ không dựng lại được) — tức xoá / đổi tên cả thư mục trên giao diện Obsidian;
   - MOVE / COPY có đích (Destination) là một trong các thư mục đó (đè lên thư mục hệ thống).
 File và thư mục con bên trong vẫn xoá / đổi tên bình thường (lịch sử git chụp 5 phút giữ bản cũ).
 Mọi yêu cầu khác chuyển nguyên cho rclone (rclone tự kiểm mật khẩu). Log chỉ ghi phương thức + tên thư mục hệ thống.
@@ -22,7 +22,7 @@ from urllib.parse import unquote, urlsplit
 
 from .vault import FOLDERS
 
-MACHINE_DIRS = ("01-People/_Danh bạ",)
+MACHINE_DIRS = ("01-People/_Danh bạ", "01-People/_Chăm sóc")
 
 log = logging.getLogger("obsidian_kb.davguard")
 
