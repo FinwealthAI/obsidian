@@ -49,8 +49,9 @@ def test_only_style_note_and_shared_history(ctx):
 
 def test_unknown_person_and_missing_style(ctx):
     (ctx.vault.root / STYLE_NOTE).unlink(missing_ok=True)
-    empty = {"style": "", "history": "", "meetings": []}
-    assert draft_context(ctx, KEY_LAN) == empty and draft_context(ctx, "ng-khongco") == empty and draft_context(ctx, "") == empty
+    empty = {"style": "", "history": "", "meetings": [], "lessons": [], "subject_lessons": []}
+    unknown = {**empty, "lessons": None}                 # không biết là ai: khác với "chủ đã xoá hết lưu ý"
+    assert draft_context(ctx, KEY_LAN) == empty and draft_context(ctx, "ng-khongco") == unknown and draft_context(ctx, "") == unknown
 
 
 def test_template_note_counts_as_empty(ctx):

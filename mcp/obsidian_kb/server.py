@@ -35,6 +35,8 @@ from .gaps import Invalid as GapInvalid
 from .gaps import accept as accept_questions
 from .care import Invalid as CareInvalid
 from .care import save as save_care
+from .lessons import read as read_lessons
+from .lessons import save as save_lessons
 from .config import Settings
 from .dates import birthday_keys, upcoming
 from .index import Index, window
@@ -576,16 +578,18 @@ def _sections(text: str, names: tuple[str, ...]) -> str:
     return "\n\n".join(parts)
 
 
-def draft_context(ctx: Ctx, person_key: str) -> dict[str, Any]:
+def draft_context(ctx: Ctx, person_key: str, subject: str = "") -> dict[str, Any]:
     """Tư liệu để model TRÊN MÁY của comm-radar soạn nháp trả lời một người: phong cách chat của chủ (một ghi chú cố
-    định) + lịch sử làm việc với đúng người đó. Đã che tên; người được trả lời ghi là "người này"."""
+    định) + lịch sử làm việc với đúng người đó + bài học soạn tin (lessons.py) của người đó và của chủ đề `subject`. Đã che
+    tên; người được trả lời ghi là "người này". Hai danh sách bài học là None khi không đọc được (khác với rỗng: chủ đã xoá hết)."""
     m = Masker(ctx.aliases.cached_table())          # không gọi ngược comm-radar (bên đó đang chờ câu trả lời này)
     try:
         style = _clean_note(m, ctx.vault.read(STYLE_NOTE)[0])
     except VaultError:
         style = ""
     lines = [x for x in style.splitlines() if x.strip() and not x.startswith("# ")]
-    out: dict[str, Any] = {"style": _clip("\n".join(lines), STYLE_LIMIT), "history": "", "meetings": []}
+    out: dict[str, Any] = {"style": _clip("\n".join(lines), STYLE_LIMIT), "history": "", "meetings": [], "lessons": None,
+                           "subject_lessons": None if (told := read_lessons(ctx.vault, m.table, subject=subject)) is None else [m.mask(x) for x in told]}
     e = m.table.by_key(person_key) if person_key else None
     if e is None:
         return out
@@ -599,6 +603,8 @@ def draft_context(ctx: Ctx, person_key: str) -> dict[str, Any]:
 
     history = [_note_sections(ctx, m, r["path"], DRAFT_SECTIONS) for r in _person_rows(ctx, m, e.key)]
     out["history"] = mine(_newest("\n\n".join(h for h in history if h), DRAFT_TOTAL))
+    if (told := read_lessons(ctx.vault, m.table, key=e.key)) is not None:
+        out["lessons"] = [mine(m.mask(x)) for x in told]
     left = DRAFT_TOTAL - len(out["history"])
     keys = set(_keys_for(m, e.key))
     for r in ctx.index.meetings_with(keys, [], limit=DRAFT_MEETINGS, stems=ctx.stems_for(keys), attended_only=True):
@@ -979,22 +985,29 @@ def create_app(ctx: Ctx):
             return bad
         raw = await request.body()
         try:
-            key = json.loads(raw.decode("utf-8")).get("person_key") if len(raw) <= 1024 else None
+            data = json.loads(raw.decode("utf-8")) if len(raw) <= 1024 else {}
+            key, subject = data.get("person_key"), data.get("subject")
         except (ValueError, AttributeError):
-            key = None
+            key = subject = None
         if not isinstance(key, str):
             return JSONResponse({"error": "cần person_key"}, status_code=400)
         try:
-            out = await anyio.to_thread.run_sync(lambda: draft_context(ctx, key.strip()))
+            out = await anyio.to_thread.run_sync(lambda: draft_context(ctx, key.strip(), subject if isinstance(subject, str) else ""))
         except AliasUnavailable:
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
         except VaultError:
             return JSONResponse({"error": "không đọc được ghi chú"}, status_code=503)
-        log.info("tư liệu soạn nháp: phong cách=%s, lịch sử=%s, %d biên bản", bool(out["style"]), bool(out["history"]),
-                 len(out["meetings"]))
+        log.info("tư liệu soạn nháp: phong cách=%s, lịch sử=%s, %d biên bản, %d lưu ý", bool(out["style"]), bool(out["history"]),
+                 len(out["meetings"]), len(out["lessons"] or []) + len(out["subject_lessons"] or []))
         return JSONResponse(out)
 
     async def care_summary(request):
+        return await care_write(request, "tổng hợp chăm sóc", lambda item: save_care(ctx.vault, ctx.index, ctx.aliases.cached_table(), item))
+
+    async def lessons(request):
+        return await care_write(request, "bài học soạn tin", lambda item: save_lessons(ctx.vault, ctx.aliases.cached_table(), item))
+
+    async def care_write(request, what, write):
         if (bad := internal_ok(request)) is not None:
             return bad
         raw = await request.body()
@@ -1005,14 +1018,14 @@ def create_app(ctx: Ctx):
         except ValueError:
             return JSONResponse({"error": "JSON sai"}, status_code=400)
         try:
-            result = await anyio.to_thread.run_sync(lambda: save_care(ctx.vault, ctx.index, ctx.aliases.cached_table(), item))
+            result = await anyio.to_thread.run_sync(lambda: write(item))
         except CareInvalid as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
         except AliasUnavailable:
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
         except VaultError:                          # đang chụp / sao lưu / chủ đang sửa: bên gửi thử lại sau
             return JSONResponse({"error": "kho đang bận"}, status_code=503)
-        log.info("tổng hợp chăm sóc: %s", result)
+        log.info("%s: %s", what, result)
         return JSONResponse({"result": result})
 
     async def process_questions(request):
@@ -1057,7 +1070,8 @@ def create_app(ctx: Ctx):
                              Route("/internal/person-suggestions", person_suggestions, methods=["POST"]),
                              Route("/internal/process-questions", process_questions, methods=["POST"]),
                              Route("/internal/draft-context", draft_material, methods=["POST"]),
-                             Route("/internal/care-summary", care_summary, methods=["POST"])],
+                             Route("/internal/care-summary", care_summary, methods=["POST"]),
+                             Route("/internal/lessons", lessons, methods=["POST"])],
                      lifespan=lifespan)
 
     async def app(scope, receive, send):

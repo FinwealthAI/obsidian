@@ -118,16 +118,30 @@ def render(old: str | None, item: dict[str, Any], label: str, note: str | None) 
     return join_frontmatter({**fm, "person_key": item["key"]}, "\n\n".join([top, "\n".join(now), *own, *kept]) + "\n")
 
 
-def _find(vault: Vault, table: AliasTable, key: str) -> str | None:
+def _find(vault: Vault, table: AliasTable, key: str, *, strict: bool = False) -> str | None:
+    """strict: có file không đọc được thì báo lỗi, đừng kết luận là chưa có."""
     for rel in vault.list_machine(DIR):
         try:
             text, _ = vault.read_machine(rel)
         except VaultError:
+            if strict:
+                raise
             continue
         mine = str(split_frontmatter(text or "")[0].get("person_key") or "")
         if mine and table.current_key(mine) == key:
             return rel
     return None
+
+
+def path_for(vault: Vault, table: AliasTable, e: Any) -> str:
+    """File đang có của người này, chưa có thì tên sẽ đặt."""
+    rel = _find(vault, table, e.key)
+    if rel is None:
+        stem = safe_filename(e.label, 80)
+        rel = f"{DIR}/{stem}{SUFFIX}.md"
+        if rel in vault.list_machine(DIR):           # người khác trùng tên thường gọi
+            rel = f"{DIR}/{stem} {safe_filename(e.alias, 20)}{SUFFIX}.md"
+    return rel
 
 
 def save(vault: Vault, index: Index, table: AliasTable, raw: Any) -> str:
@@ -140,12 +154,7 @@ def save(vault: Vault, index: Index, table: AliasTable, raw: Any) -> str:
     index.refresh()
     note = index.person_stem(e.key)
     for _ in range(3):                       # chủ vừa sửa trên iPhone giữa lúc đọc và ghi: đọc lại rồi ghép lại
-        rel = _find(vault, table, e.key)
-        if rel is None:
-            stem = safe_filename(e.label, 80)
-            rel = f"{DIR}/{stem}{SUFFIX}.md"
-            if rel in vault.list_machine(DIR):       # người khác trùng tên thường gọi
-                rel = f"{DIR}/{stem} {safe_filename(e.alias, 20)}{SUFFIX}.md"
+        rel = path_for(vault, table, e)
         old, data = vault.read_machine(rel)
         new = render(old, item, _line(e.label, 80) or e.alias, note)
         if new == old:

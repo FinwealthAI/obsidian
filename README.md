@@ -139,6 +139,14 @@ tối đa 8.000 ký tự, mới nhất trước.
 mỗi lần, mỗi tuần thêm một mục, giữ 104 tuần; mục chủ tự thêm được giữ nguyên. Đây là vùng máy quản lý nên trợ lý / MCP không đọc.
 Nơi gốc của mã đang nắm và khẩu vị là comm-radar.
 
+### Bài học soạn tin
+
+`POST /internal/lessons` (cùng token) `{"person_key" | "subject", "day", "add": [≤ 5 câu], "remove": [câu máy đã ghi]}` → `{"result": "saved" | "same"}`.
+Máy (`mcp/obsidian_kb/lessons.py`) ghi điều rút ra khi chủ sửa hay bỏ nháp: của một người vào mục "Lưu ý khi soạn" trong
+`01-People/_Chăm sóc/<tên> (chăm sóc).md`, của một chủ đề vào `04-Me/_Bài học soạn tin/<chủ đề>.md`. Trợ lý / MCP không đọc.
+Đây là nơi gốc: chủ sửa, xoá, viết thêm dòng tuỳ ý. `POST /internal/draft-context` nhận thêm `subject` và trả `lessons` (của người),
+`subject_lessons` (của chủ đề) để LLM trên máy soạn theo.
+
 ### Gợi ý hồ sơ từ comm-radar (duyệt trong Obsidian)
 
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
@@ -179,7 +187,7 @@ Sửa ở bảng bí danh comm-radar (thêm tên đó vào người đúng), ho�
 `/healthz` báo `people.unlinked` (chỉ số đếm).
 
 **Vùng máy quản lý**: mọi đường dẫn có thành phần bắt đầu bằng `_` (vd `01-People/_Chưa nhận ra.md`) do máy chủ tự viết
-lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè) — trừ `_Chăm sóc/`, tick
+lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè) — trừ `_Chăm sóc/`, `_Bài học soạn tin/`, tick
 duyệt ở `_Gợi ý hồ sơ.md` và viết vào file `_Danh bạ/` để lập hồ sơ.
 
 ## Gõ tên là ra người (danh bạ gợi ý tên)
@@ -202,7 +210,7 @@ mục của mẫu hồ sơ.
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
-`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc` và chính thư mục vault: davguard
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc`, `04-Me/_Bài học soạn tin` và chính thư mục vault: davguard
 (`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc
