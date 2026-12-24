@@ -144,12 +144,16 @@ Nơi gốc của mã đang nắm và khẩu vị là comm-radar.
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
 
 - `GET /internal/people` → `{"people": [mã người có hồ sơ]}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ.
+- `GET /internal/birthdays` → `{"today": [mã người có sinh nhật hôm nay], "known": [mã người đã ghi ngày sinh]}`: comm-radar soạn nháp chúc
+  mừng và liệt kê khách còn thiếu ngày sinh. Không trả ngày, năm, tuổi hay tên.
 - `POST /internal/person-suggestions` `{"items": [{person_key, kind, value, date}]}` (≤ 50) → `{"results": [new | seen |
   rejected | not_followed | invalid | full]}`. kind: birthday, anniversary, interest, family, work, preference, note,
   style; value một dòng ≤ 200 ký tự, không chuỗi phá Markdown (`[[`, `---`, `- [`…); date `YYYY-MM-DD` / `MM-DD`.
   Không gửi nguyên tin hay trích dẫn. Bearer `KB_INTERNAL_TOKEN`, Host trong `MCP_ALLOWED_HOSTS`. Chỉ ghi SQLite
   `KB_DATA_DIR/suggestions.sqlite` (không giữ khoá vault); tối đa 20 gợi ý chờ / người, 300 tổng; gợi ý chủ đã bỏ không
   hiện lại.
+- Mục `birthday` có `"auto": true, "source": "zalo"` (ngày sinh người đó tự để trên Zalo) được ghi luôn, không cần tick: chỉ khi
+  hồ sơ chưa có ngày sinh; chưa có hồ sơ thì điền vào file danh bạ, máy chuyển thành hồ sơ thật. Ngày chủ đã bỏ thì không ghi lại.
 - Chủ duyệt ở `01-People/_Gợi ý hồ sơ.md`: `[x]` nhận, `[-]` bỏ; xoá dòng không tính là bỏ. Đã nhận → ghi vào hồ sơ
   (Thông tin cá nhân / Phong cách làm việc / `birthday` / `anniversaries`) khi hồ sơ đứng yên 30 phút. File duyệt chỉ
   viết lại khi đứng yên 5 phút và không đổi kể từ lúc máy đọc tick. `/healthz` → `people.suggestions` (số đếm).

@@ -36,7 +36,7 @@ from .gaps import accept as accept_questions
 from .care import Invalid as CareInvalid
 from .care import save as save_care
 from .config import Settings
-from .dates import upcoming
+from .dates import birthday_keys, upcoming
 from .index import Index, window
 from .masking import Masker
 from .people import SECTIONS as PEOPLE_SECTIONS
@@ -941,6 +941,20 @@ def create_app(ctx: Ctx):
         except AliasUnavailable:
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
 
+    async def birthdays(request):
+        """comm-radar soạn nháp chúc sinh nhật: chỉ mã người, không ngày, không năm, không tuổi, không tên."""
+        if (bad := internal_ok(request)) is not None:
+            return bad
+
+        def read() -> dict[str, list[str]]:
+            table = ctx.aliases.cached_table()
+            ctx.index.refresh()
+            return birthday_keys(((table.current_key(r["person_key"]), json.loads(r["fm"] or "{}")) for r in ctx.index.people_with_key()), ctx.today())
+        try:
+            return JSONResponse(await anyio.to_thread.run_sync(read))
+        except AliasUnavailable:
+            return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
+
     async def person_suggestions(request):
         if (bad := internal_ok(request)) is not None:
             return bad
@@ -1039,6 +1053,7 @@ def create_app(ctx: Ctx):
             tg.cancel_scope.cancel()
 
     main = Starlette(routes=[Route("/healthz", healthz), Route("/internal/people", people_keys, methods=["GET"]),
+                             Route("/internal/birthdays", birthdays, methods=["GET"]),
                              Route("/internal/person-suggestions", person_suggestions, methods=["POST"]),
                              Route("/internal/process-questions", process_questions, methods=["POST"]),
                              Route("/internal/draft-context", draft_material, methods=["POST"]),

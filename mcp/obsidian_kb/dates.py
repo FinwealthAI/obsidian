@@ -8,6 +8,7 @@ Kết quả KHÔNG có năm / tuổi (suy ngược ra năm sinh): chỉ ngày/th
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 from datetime import date, datetime
 from typing import Any
 
@@ -83,3 +84,9 @@ def upcoming(fm: dict[str, Any], today: date, days: int) -> list[dict[str, Any]]
         if n <= days:
             out.append({"kind": "kỷ niệm", "day": f"{md[1]:02d}/{md[0]:02d}", "in_days": n, "note": note})
     return out
+
+
+def birthday_keys(people: Iterable[tuple[str, dict[str, Any]]], today: date) -> dict[str, list[str]]:
+    """{"today": mã người có sinh nhật hôm nay, "known": mã người đã ghi ngày sinh}. Sinh 29/02, năm không nhuận: 28/02."""
+    got = {key: days_until(day, today) for key, fm in people if key and (day := month_day(fm.get("birthday")))}
+    return {"today": sorted(k for k, n in got.items() if n == 0), "known": sorted(got)}

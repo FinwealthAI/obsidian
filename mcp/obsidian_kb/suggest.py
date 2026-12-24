@@ -8,6 +8,8 @@ Obsidian là nơi DUY NHẤT lưu thông tin cá nhân người; comm-radar khô
 2. Luồng nền (5 phút) viết `01-People/_Gợi ý hồ sơ.md` (vùng máy quản lý, MCP không đọc): mỗi gợi ý một checkbox.
    Chủ tick `[x]` = nhận, `[-]` = bỏ. XOÁ DÒNG KHÔNG TÍNH LÀ BỎ (Remotely Save có thể đè bản cũ làm mất dòng): dòng sẽ
    hiện lại. Trạng thái nằm trong SQLite: pending → approved (thấy [x]) → applied (đã ghi vào hồ sơ) | rejected.
+   Riêng ngày sinh lấy từ hồ sơ Zalo của chính người đó (`auto`) vào thẳng approved, chủ không phải tick (chủ chọn 24/12/2026):
+   chỉ điền khi hồ sơ chưa có ngày sinh; chưa có hồ sơ thì điền vào file danh bạ, directory.py chuyển thành hồ sơ thật.
 3. Gợi ý đã duyệt được ghi vào hồ sơ khi hồ sơ đã đứng yên ≥ 30 phút (như gắn mã), kiểm version trước khi ghi.
    File gợi ý chỉ viết lại khi đã đứng yên ≥ 5 phút và không đổi kể từ lúc máy đọc tick.
 Log chỉ ghi số đếm.
@@ -38,9 +40,11 @@ from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, join_frontmatter
 log = logging.getLogger(__name__)
 
 REVIEW = "01-People/_Gợi ý hồ sơ.md"
+DIRECTORY = "01-People/_Danh bạ"     # = directory.DIR
 KINDS = {"birthday": "Ngày sinh", "anniversary": "Ngày kỷ niệm", "interest": "Sở thích", "family": "Gia đình",
          "work": "Công việc", "preference": "Khẩu vị / kiêng", "note": "Ghi chú", "style": "Phong cách"}
 DATE_KINDS = ("birthday", "anniversary")
+AUTO_SOURCES = ("zalo",)            # nguồn được ghi ngày sinh không cần chủ tick
 STATES = ("pending", "approved", "applied", "rejected")
 MAX_VALUE = 200
 MAX_ITEMS = 50
@@ -130,6 +134,8 @@ class SuggestionStore:
             if row:
                 if row["state"] == "rejected":
                     return "rejected"
+                if state == "approved" and row["state"] == "pending":       # đang chờ tick mà Zalo ghi đúng ngày đó
+                    self.db.execute("UPDATE suggestions SET state = 'approved' WHERE id = ?", (row["id"],))
                 self.db.execute("UPDATE suggestions SET hits = hits + 1, updated_at = ? WHERE id = ?", (now, row["id"]))
                 self.db.commit()
                 return "seen"
@@ -189,7 +195,8 @@ def accept(store: SuggestionStore, index: Index, table: AliasTable, items: Any) 
             if not PERSON_KEY_RE.match(pk) or kind not in KINDS:
                 raise Invalid("person_key / kind sai")
             pk = table.current_key(pk)
-            if pk not in followed:
+            auto = it.get("auto") is True and kind == "birthday" and it.get("source") in AUTO_SOURCES
+            if pk not in followed and not auto:
                 out.append("not_followed")
                 continue
             day = clean_day(it.get("date")) if kind in DATE_KINDS else ""
@@ -200,7 +207,7 @@ def accept(store: SuggestionStore, index: Index, table: AliasTable, items: Any) 
                 if month_day(json.loads(fms.get(pk) or "{}").get("birthday")):
                     out.append("seen")       # hồ sơ đã có ngày sinh chủ ghi: không gợi ý ngày khác
                     continue
-            out.append(store.add(pk, kind, value, day))
+            out.append(store.add(pk, kind, value, day, **({"source": it["source"], "state": "approved"} if auto else {})))
         except Invalid:
             out.append("invalid")
     return out
@@ -276,6 +283,19 @@ class Reviewer:
         rows = [r for k in keys for r in self.index.people_notes(k)]
         return rows[0]["path"] if rows else None
 
+    def _fill_stub(self, table: AliasTable, key: str, items: list[sqlite3.Row]) -> int:
+        """Chưa có hồ sơ: ghi ngày sinh vào file danh bạ của người đó. Không có file (chủ đã xoá, lâu không liên lạc) → để chờ."""
+        items = [r for r in items if r["kind"] == "birthday"]
+        for rel in self.vault.list_machine(DIRECTORY) if items else []:
+            text, raw = self.vault.read_machine(rel)
+            if text is None or table.current_key(str(split_frontmatter(text)[0].get("person_key") or "")) != key:
+                continue
+            if self._quiet(self.vault.machine_path(rel), self.quiet_s) and \
+                    self.vault.write_machine(rel, apply_items(text, items), message="auto: ngày sinh từ Zalo", expect=raw):
+                return self.store.mark([r["id"] for r in items], "applied", only_from=("approved",))
+            break
+        return 0
+
     def apply(self, table: AliasTable) -> int:
         done = 0
         groups: dict[str, list[sqlite3.Row]] = defaultdict(list)
@@ -283,8 +303,12 @@ class Reviewer:
             groups[table.current_key(r["person_key"])].append(r)
         for key, items in groups.items():
             rel = self._dossier(table, key)
-            if rel is None:
-                continue                 # hồ sơ bị xoá / chưa đồng bộ: giữ "approved", hiện lại trong file duyệt
+            if rel is None:              # hồ sơ bị xoá / chưa đồng bộ: giữ "approved", hiện lại trong file duyệt
+                try:
+                    done += self._fill_stub(table, key, items)
+                except (VaultError, OSError) as exc:
+                    log.warning("gợi ý hồ sơ: bỏ một file danh bạ (%s)", type(exc).__name__)
+                continue
             try:
                 if not self._quiet(self.vault.path(rel), self.quiet_s):
                     continue

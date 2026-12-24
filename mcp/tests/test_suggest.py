@@ -9,6 +9,7 @@ import pytest
 from starlette.testclient import TestClient
 
 from obsidian_kb.aliases import AliasTable
+from obsidian_kb.directory import Directory
 from obsidian_kb.server import Ctx, create_app
 from obsidian_kb.suggest import (REVIEW, Invalid, Reviewer, SuggestionStore, accept, apply_items, clean_day,
                                  clean_value)
@@ -187,6 +188,20 @@ def test_internal_api_auth_host_and_flow(people, store):
         assert client.get("/internal/people", headers=h).status_code == 404
 
 
+def test_birthdays_give_only_person_keys(people, store):
+    from datetime import date
+
+    from obsidian_kb.dates import birthday_keys
+    h = {"host": "127.0.0.1:8750", "authorization": "Bearer " + "k" * 32}
+    with _client(people, store) as client:
+        assert client.get("/internal/birthdays", headers={**h, "authorization": "Bearer sai"}).status_code == 401
+        got = client.get("/internal/birthdays", headers=h)
+        assert got.status_code == 200 and set(got.json()) == {"today", "known"}
+    rows = [("a", {"birthday": "24/12/1980"}), ("b", {"birthday": "29/02"}), ("c", {"birthday": ""}), ("d", {}), ("", {"birthday": "24/12"})]
+    assert birthday_keys(rows, date(2026, 12, 24)) == {"today": ["a"], "known": ["a", "b"]}
+    assert birthday_keys(rows, date(2027, 2, 28))["today"] == ["b"]
+
+
 def test_review_fixes_from_neon(people, store, tmp_path):
     from obsidian_kb.aliases import AliasUnavailable, SharedAliases
     from obsidian_kb.people import append_line, edit_section
@@ -214,3 +229,34 @@ def test_review_fixes_from_neon(people, store, tmp_path):
 def test_no_review_file_without_suggestions(people, store):
     rv = Reviewer(people.vault, people.index, store, lambda: T, clock=lambda: FAR)
     assert rv.run_once()["wrote"] == 0 and not (people.vault.root / REVIEW).exists()
+
+
+def test_zalo_birthday_is_written_without_a_tick(ctx, people, store):
+    table = ctx.aliases.table()
+    zalo = {"kind": "birthday", "date": "1990-05-12", "auto": True, "source": "zalo"}
+    old = table.current_key(KEY_OLD)
+    assert accept(store, ctx.index, table, [{"person_key": old, "kind": "birthday", "date": "05-12"}]) == ["new"]      # đang chờ tick
+    assert accept(store, ctx.index, table, [{**zalo, "person_key": old}]) == ["seen"]
+    assert [r["state"] for r in store.by_state("approved")] == ["approved"]
+    rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
+    assert rv.run_once()["applied"] == 1
+    assert "birthday: 12/05" in ctx.vault.read("01-People/Hùng.md")[0]
+    # hồ sơ đã có ngày sinh: không bao giờ đè
+    assert accept(store, ctx.index, table, [{**zalo, "person_key": old, "date": "1991-06-01"}]) == ["seen"] and not store.by_state("approved")
+    # nguồn lạ, hoặc không phải ngày sinh, thì vẫn theo đường duyệt
+    assert accept(store, ctx.index, table, [{**zalo, "person_key": KEY_LAN, "source": "facebook"},
+                                            {**zalo, "person_key": KEY_LAN, "kind": "interest", "value": "golf"}]) == ["not_followed"] * 2
+
+
+def test_zalo_birthday_fills_directory_file_which_becomes_a_dossier(ctx, store, tmp_path):
+    table = ctx.aliases.table()
+    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    assert accept(store, ctx.index, table, [{"person_key": KEY_LAN, "kind": "birthday", "date": "1990-05-12", "auto": True, "source": "zalo"}]) == ["new"]
+    rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
+    assert rv.run_once()["applied"] == 0 and store.by_state("approved")          # chưa có file danh bạ: chờ
+    assert d.run_once().created == 1
+    assert rv.run_once()["applied"] == 1
+    assert d.run_once().promoted == 1
+    ctx.index.refresh(force=True)
+    [row] = [r for r in ctx.index.people_with_key() if r["person_key"] == KEY_LAN]
+    assert "birthday: 12/05/1990" in ctx.vault.read(row["path"])[0]
