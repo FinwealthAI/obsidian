@@ -260,3 +260,84 @@ def test_zalo_birthday_fills_directory_file_which_becomes_a_dossier(ctx, store, 
     ctx.index.refresh(force=True)
     [row] = [r for r in ctx.index.people_with_key() if r["person_key"] == KEY_LAN]
     assert "birthday: 12/05/1990" in ctx.vault.read(row["path"])[0]
+
+
+def _tick(ctx):
+    review = ctx.vault.root / REVIEW
+    review.write_text(review.read_text().replace("- [ ]", "- [x]"))
+
+
+def _follow(kind="interest", value="golf", **kw):
+    return {"person_key": KEY_LAN, "kind": kind, "value": value, "followed": True, **kw}
+
+
+def test_followed_person_without_dossier_waits_for_a_tick_then_gets_one(ctx, store):
+    table = ctx.aliases.table()
+    assert accept(store, ctx.index, table, [_follow(), _follow("birthday", "", date="01-01"),
+                                            _follow(followed="yes"), {**_follow(), "person_key": "ng-ffffffffffff"}]) \
+        == ["new", "new", "not_followed", "not_followed"]              # cờ sai kiểu, người không có trong bảng bí danh
+    rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
+    assert rv.run_once()["applied"] == 0 and store.counts()["pending"] == 2
+    text = (ctx.vault.root / REVIEW).read_text()
+    assert "Chưa có hồ sơ" in text and "- [ ] Sở thích: golf" in text and "- [ ] Ngày sinh: 01/01" in text
+    assert not ctx.index.people_with_key()                              # chưa tick: không lập gì
+    _tick(ctx)
+    assert rv.run_once()["applied"] == 2
+    [row] = ctx.index.people_with_key()
+    got = ctx.vault.read(row["path"])[0]
+    assert row["person_key"] == KEY_LAN and "- Sở thích: golf" in got and "birthday: 01/01" in got
+    assert "Không có gợi ý nào." in (ctx.vault.root / REVIEW).read_text()
+
+
+def test_tick_goes_into_the_directory_file_when_there_is_one(ctx, store, tmp_path):
+    table = ctx.aliases.table()
+    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    assert d.run_once().created == 1
+    accept(store, ctx.index, table, [_follow()])
+    rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
+    rv.run_once()
+    [stem] = d.stems().values()
+    assert f"## [[{stem}]]" in (ctx.vault.root / REVIEW).read_text()
+    _tick(ctx)
+    now = max(p.stat().st_ctime for p in (ctx.vault.root / "01-People/_Danh bạ").iterdir())
+    busy = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: now + 60)
+    assert busy.run_once()["applied"] == 0 and not ctx.index.people_with_key()      # chủ đang viết file đó: đợi, không lập bản thứ hai
+    assert rv.run_once()["applied"] == 1 and d.run_once().promoted == 1
+    ctx.index.refresh(force=True)
+    [row] = ctx.index.people_with_key()
+    assert "- Sở thích: golf" in ctx.vault.read(row["path"])[0]
+
+
+def test_no_second_dossier_while_one_waits_for_its_person_key(ctx, store):
+    table = ctx.aliases.table()
+    label = table.by_key(KEY_LAN).label
+    _put(ctx, f"01-People/{label}.md", f"# {label}\n\nchủ vừa viết\n")
+    accept(store, ctx.index, table, [_follow()])
+    rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
+    rv.run_once()
+    _tick(ctx)
+    assert rv.run_once()["applied"] == 0 and store.counts()["approved"] == 1
+    _put(ctx, f"01-People/{label}.md", f"---\nperson_key: {KEY_LAN}\n---\n# {label}\n\nchủ vừa viết\n")
+    ctx.index.refresh(force=True)
+    assert rv.run_once()["applied"] == 1
+    assert len([p for p in (ctx.vault.root / "01-People").glob("*.md") if not p.name.startswith("_")]) == 1
+
+
+def test_deleted_dossier_is_not_brought_back_by_old_suggestions(people, store):
+    accept(store, people.index, T, [{"person_key": KEY_HUNG, "kind": "interest", "value": "tennis"}])
+    rv = Reviewer(people.vault, people.index, store, lambda: T, clock=lambda: FAR)
+    rv.run_once()
+    _tick(people)
+    (people.vault.root / "01-People/Hùng.md").unlink()
+    people.index.refresh(force=True)
+    assert rv.run_once()["applied"] == 0 and not people.index.people_with_key()
+
+
+def test_tick_for_something_already_in_the_directory_file_is_done(ctx, store, tmp_path):
+    table = ctx.aliases.table()
+    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    d.run_once()
+    store.add(KEY_LAN, "interest", "golf", state="approved", source="followed")
+    [stub] = (ctx.vault.root / "01-People/_Danh bạ").iterdir()
+    stub.write_text(apply_items(stub.read_text(), store.by_state("approved")))
+    assert Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR).run_once()["applied"] == 1

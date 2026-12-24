@@ -151,7 +151,7 @@ Máy (`mcp/obsidian_kb/lessons.py`) ghi điều rút ra khi chủ sửa hay bỏ
 
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
 
-- `GET /internal/people` → `{"people": [mã người có hồ sơ]}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ.
+- `GET /internal/people` → `{"people": [mã người có hồ sơ]}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ và khách đang chăm sóc.
 - `GET /internal/birthdays` → `{"today": [mã người có sinh nhật hôm nay], "known": [mã người đã ghi ngày sinh]}`: comm-radar soạn nháp chúc
   mừng và liệt kê khách còn thiếu ngày sinh. Không trả ngày, năm, tuổi hay tên.
 - `POST /internal/person-suggestions` `{"items": [{person_key, kind, value, date}]}` (≤ 50) → `{"results": [new | seen |
@@ -162,6 +162,8 @@ LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng 
   hiện lại.
 - Mục `birthday` có `"auto": true, "source": "zalo"` (ngày sinh người đó tự để trên Zalo) được ghi luôn, không cần tick: chỉ khi
   hồ sơ chưa có ngày sinh; chưa có hồ sơ thì điền vào file danh bạ, máy chuyển thành hồ sơ thật. Ngày chủ đã bỏ thì không ghi lại.
+- Mục có `"followed": true` (comm-radar đang theo dõi người này) được nhận cả khi chưa có hồ sơ, miễn là người đó có trong bảng bí
+  danh. Vẫn chờ chủ tick; tick rồi thì ghi vào file danh bạ của người đó, không có thì máy lập hồ sơ mới. Không có cờ này → `not_followed`.
 - Chủ duyệt ở `01-People/_Gợi ý hồ sơ.md`: `[x]` nhận, `[-]` bỏ; xoá dòng không tính là bỏ. Đã nhận → ghi vào hồ sơ
   (Thông tin cá nhân / Phong cách làm việc / `birthday` / `anniversaries`) khi hồ sơ đứng yên 30 phút. File duyệt chỉ
   viết lại khi đứng yên 5 phút và không đổi kể từ lúc máy đọc tick. `/healthz` → `people.suggestions` (số đếm).

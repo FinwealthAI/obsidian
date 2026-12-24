@@ -10,6 +10,8 @@ Obsidian là nơi DUY NHẤT lưu thông tin cá nhân người; comm-radar khô
    hiện lại. Trạng thái nằm trong SQLite: pending → approved (thấy [x]) → applied (đã ghi vào hồ sơ) | rejected.
    Riêng ngày sinh lấy từ hồ sơ Zalo của chính người đó (`auto`) vào thẳng approved, chủ không phải tick (chủ chọn 24/12/2026):
    chỉ điền khi hồ sơ chưa có ngày sinh; chưa có hồ sơ thì điền vào file danh bạ, directory.py chuyển thành hồ sơ thật.
+   Người comm-radar đang theo dõi mà chưa có hồ sơ (`followed`, chủ chọn 25/12/2026): gợi ý vẫn hiện để chủ tick; tick rồi thì
+   ghi vào file danh bạ của người đó, không có file danh bạ thì máy lập hồ sơ mới.
 3. Gợi ý đã duyệt được ghi vào hồ sơ khi hồ sơ đã đứng yên ≥ 30 phút (như gắn mã), kiểm version trước khi ghi.
    File gợi ý chỉ viết lại khi đã đứng yên ≥ 5 phút và không đổi kể từ lúc máy đọc tick.
 Log chỉ ghi số đếm.
@@ -34,8 +36,8 @@ from typing import Any
 from .aliases import AliasTable
 from .dates import anniversaries, month_day
 from .index import PERSON_KEY_RE, Index, fold
-from .people import append_once, edit_section
-from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, join_frontmatter, split_frontmatter
+from .people import append_once, edit_section, new_dossier
+from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, join_frontmatter, safe_filename, split_frontmatter
 
 log = logging.getLogger(__name__)
 
@@ -45,6 +47,7 @@ KINDS = {"birthday": "Ngày sinh", "anniversary": "Ngày kỷ niệm", "interest
          "work": "Công việc", "preference": "Khẩu vị / kiêng", "note": "Ghi chú", "style": "Phong cách"}
 DATE_KINDS = ("birthday", "anniversary")
 AUTO_SOURCES = ("zalo",)            # nguồn được ghi ngày sinh không cần chủ tick
+FOLLOWED = "followed"               # nguồn của gợi ý về người chưa có hồ sơ: chủ tick thì được lập hồ sơ
 STATES = ("pending", "approved", "applied", "rejected")
 MAX_VALUE = 200
 MAX_ITEMS = 50
@@ -136,6 +139,8 @@ class SuggestionStore:
                     return "rejected"
                 if state == "approved" and row["state"] == "pending":       # đang chờ tick mà Zalo ghi đúng ngày đó
                     self.db.execute("UPDATE suggestions SET state = 'approved' WHERE id = ?", (row["id"],))
+                if source == FOLLOWED:                                      # hồ sơ cũ đã bị xoá mà người này vẫn được theo dõi
+                    self.db.execute("UPDATE suggestions SET source = ? WHERE id = ? AND state = 'pending'", (source, row["id"]))
                 self.db.execute("UPDATE suggestions SET hits = hits + 1, updated_at = ? WHERE id = ?", (now, row["id"]))
                 self.db.commit()
                 return "seen"
@@ -196,7 +201,8 @@ def accept(store: SuggestionStore, index: Index, table: AliasTable, items: Any) 
                 raise Invalid("person_key / kind sai")
             pk = table.current_key(pk)
             auto = it.get("auto") is True and kind == "birthday" and it.get("source") in AUTO_SOURCES
-            if pk not in followed and not auto:
+            ask = pk not in followed and not auto        # chưa có hồ sơ: chỉ nhận người comm-radar đang theo dõi
+            if ask and (it.get("followed") is not True or table.by_key(pk) is None):
                 out.append("not_followed")
                 continue
             day = clean_day(it.get("date")) if kind in DATE_KINDS else ""
@@ -207,7 +213,7 @@ def accept(store: SuggestionStore, index: Index, table: AliasTable, items: Any) 
                 if month_day(json.loads(fms.get(pk) or "{}").get("birthday")):
                     out.append("seen")       # hồ sơ đã có ngày sinh chủ ghi: không gợi ý ngày khác
                     continue
-            out.append(store.add(pk, kind, value, day, **({"source": it["source"], "state": "approved"} if auto else {})))
+            out.append(store.add(pk, kind, value, day, **({"source": it["source"], "state": "approved"} if auto else {"source": FOLLOWED} if ask else {})))
         except Invalid:
             out.append("invalid")
     return out
@@ -283,18 +289,52 @@ class Reviewer:
         rows = [r for k in keys for r in self.index.people_notes(k)]
         return rows[0]["path"] if rows else None
 
-    def _fill_stub(self, table: AliasTable, key: str, items: list[sqlite3.Row]) -> int:
-        """Chưa có hồ sơ: ghi ngày sinh vào file danh bạ của người đó. Không có file (chủ đã xoá, lâu không liên lạc) → để chờ."""
-        items = [r for r in items if r["kind"] == "birthday"]
-        for rel in self.vault.list_machine(DIRECTORY) if items else []:
+    def _stub(self, table: AliasTable, key: str) -> tuple[str, str, bytes] | None:
+        """File danh bạ của một người: (đường dẫn, nội dung, bytes)."""
+        for rel in self.vault.list_machine(DIRECTORY):
             text, raw = self.vault.read_machine(rel)
-            if text is None or table.current_key(str(split_frontmatter(text)[0].get("person_key") or "")) != key:
+            if text is not None and table.current_key(str(split_frontmatter(text)[0].get("person_key") or "")) == key:
+                return rel, text, raw
+        return None
+
+    def _without_dossier(self, table: AliasTable, key: str, items: list[sqlite3.Row]) -> int:
+        """Chưa có hồ sơ: ghi vào file danh bạ của người đó. Không có file (chủ đã xoá, lâu không liên lạc) thì lập hồ sơ mới cho
+        gợi ý chủ đã tick; ngày sinh tự ghi từ Zalo thì để chờ. Gợi ý về người TỪNG có hồ sơ (hồ sơ bị xoá, chưa đồng bộ): để chờ."""
+        items = [r for r in items if r["kind"] == "birthday" or r["source"] == FOLLOWED]
+        stub = self._stub(table, key) if items else None
+        if stub:
+            rel, text, raw = stub
+            if not self._quiet(self.vault.machine_path(rel), self.quiet_s):
+                return 0
+            new = apply_items(text, items)               # chủ đã tự ghi đúng ý đó: không có gì để ghi, coi như xong
+            if new != text and not self.vault.write_machine(rel, new, message="auto: ghi gợi ý vào danh bạ", expect=raw):
+                return 0
+        else:
+            items = [r for r in items if r["source"] == FOLLOWED]
+            rel = self._new_path(table, key) if items else None
+            if rel is None:
+                return 0
+            today = date.fromtimestamp(time.time()).isoformat()
+            text = join_frontmatter(*new_dossier(key, table.by_key(key).label, [], today))
+            self.vault.edit(rel, lambda _cur: apply_items(text, items), create_only=True, message="auto: lập hồ sơ từ gợi ý đã duyệt")
+        return self.store.mark([r["id"] for r in items], "applied", only_from=("approved",))
+
+    def _new_path(self, table: AliasTable, key: str) -> str | None:
+        """Chỗ cho hồ sơ mới, tên file không trùng ghi chú nào trong kho. Trùng một hồ sơ chưa gắn mã người → None: có thể chính là
+        hồ sơ của người này, đợi autolink gắn mã hoặc chủ xử lý."""
+        e = table.by_key(key)
+        taken = {Path(p).stem.casefold(): p for p in self.index.all_paths()}
+        for cand in (e.label, f"{e.label} {e.alias}") if e else ():
+            try:
+                stem = safe_filename(cand).lstrip("_ ")
+            except VaultError:
                 continue
-            if self._quiet(self.vault.machine_path(rel), self.quiet_s) and \
-                    self.vault.write_machine(rel, apply_items(text, items), message="auto: ngày sinh từ Zalo", expect=raw):
-                return self.store.mark([r["id"] for r in items], "applied", only_from=("approved",))
-            break
-        return 0
+            there = taken.get(stem.casefold())
+            if stem and there is None:
+                return f"01-People/{stem}.md"
+            if there and there.startswith("01-People/") and not self.index.note(there)["person_key"]:
+                return None
+        return None
 
     def apply(self, table: AliasTable) -> int:
         done = 0
@@ -305,9 +345,9 @@ class Reviewer:
             rel = self._dossier(table, key)
             if rel is None:              # hồ sơ bị xoá / chưa đồng bộ: giữ "approved", hiện lại trong file duyệt
                 try:
-                    done += self._fill_stub(table, key, items)
+                    done += self._without_dossier(table, key, items)
                 except (VaultError, OSError) as exc:
-                    log.warning("gợi ý hồ sơ: bỏ một file danh bạ (%s)", type(exc).__name__)
+                    log.warning("gợi ý hồ sơ: chưa ghi được cho một người chưa có hồ sơ (%s)", type(exc).__name__)
                 continue
             try:
                 if not self._quiet(self.vault.path(rel), self.quiet_s):
@@ -325,6 +365,16 @@ class Reviewer:
             self.index.refresh(force=True)
         return done
 
+    def _name(self, table: AliasTable, key: str) -> str | None:
+        """Tên để ghi vào file duyệt khi chưa có hồ sơ: liên kết tới file danh bạ nếu có, không thì tên thường gọi."""
+        stub, e = self._stub(table, key), table.by_key(key)
+        if stub:
+            return f"[[{Path(stub[0]).stem}]]"
+        try:
+            return safe_filename(e.label) if e else None
+        except VaultError:
+            return e.alias
+
     def render(self, table: AliasTable) -> str:
         lines = ["# Gợi ý hồ sơ người", "",
                  "> [!info] Gợi ý do LLM trên máy rút từ tin nhắn (chưa chắc đúng). Tick `[x]` để nhận — máy tự ghi vào",
@@ -335,11 +385,16 @@ class Reviewer:
             groups[table.current_key(r["person_key"])].append(r)
         shown = 0
         for key in sorted(groups, key=lambda k: (Path(self._dossier(table, k) or "~").stem.lower(), k)):
-            rel = self._dossier(table, key)
-            if rel is None:
-                continue
-            lines += [f"## [[{Path(rel).stem}]]", ""]
-            for r in groups[key]:
+            rel, items = self._dossier(table, key), groups[key]
+            if rel is not None:
+                lines += [f"## [[{Path(rel).stem}]]", ""]
+            else:
+                items = [r for r in items if r["source"] == FOLLOWED]
+                name = self._name(table, key) if items else None
+                if name is None:
+                    continue
+                lines += [f"## {name}", "", "Chưa có hồ sơ: tick một dòng là máy lập hồ sơ cho người này.", ""]
+            for r in items:
                 hits = f" (gặp {r['hits']} lần)" if r["hits"] > 1 else ""
                 if r["state"] == "approved":
                     lines.append(f"- [x] {_line(r)} — chờ ghi vào hồ sơ ^g{r['id']}")
