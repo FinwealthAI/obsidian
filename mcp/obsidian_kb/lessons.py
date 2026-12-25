@@ -20,7 +20,7 @@ from .vault import Vault, VaultError, join_frontmatter, split_frontmatter
 
 HEAD = "## Lưu ý khi soạn"
 SUBJECT_DIR = "04-Me/_Bài học soạn tin"
-SUBJECTS = ("Thị trường", "Quy trình", "Lịch sử trao đổi", "Trả lời trong chat", "Tin tự soạn", "Nhắc lại", "Sinh nhật", "Chiến dịch", "Chọn chủ đề")
+SUBJECTS = ("Thị trường", "Quy trình", "Lịch sử trao đổi", "Trả lời trong chat", "Tin tự soạn", "Nhắc lại", "Sinh nhật", "Chiến dịch", "Chọn chủ đề", "Tin nóng")
 NOTE = "<!-- Máy rút ra từ những lần bạn sửa hoặc bỏ nháp, và đọc lại mỗi lần soạn. Sửa, xoá, viết thêm dòng tuỳ ý: máy theo bản ở đây. -->"
 MAX_ADD, MAX_REMOVE, MAX_TEXT, MAX_LINES = 5, 12, 200, 40
 _DAY = re.compile(r"\s*\((?:học )?\d{1,2}/\d{1,2}/\d{4}\)\s*$")
