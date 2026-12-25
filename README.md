@@ -133,6 +133,11 @@ tối đa 8.000 ký tự, mới nhất trước.
 
 ### Bản tổng hợp chăm sóc khách mỗi tuần
 
+`POST /internal/procedures` (cùng token) `{"question", "keywords": […]}` → `{"notes": [{"title", "updated", "text"}]}`: các quy trình trong
+`03-Policies` sát câu hỏi nhất (`procedures.py`: chấm theo từ và cụm từ chung, không cần đủ mọi từ, bỏ `status: deprecated`), tổng ≤ 5.000 ký
+tự, đã che tên và số. comm-radar dùng để soạn tin trả lời khách; đoạn này được đưa cho AI ngoài (chủ mở `03-Policies` cho mọi LLM 25/12/2026,
+các thư mục khác thì không). `search_notes(folder="03-Policies")` không có quy trình đủ từ thì cũng trả các quy trình gần nhất theo cách này.
+
 `POST /internal/care-summary` (cùng token): mỗi tuần, khi có đủ điều mới, comm-radar gửi bản tóm tắt của MỘT khách `{"person_key",
 "from", "to", "points", "holding", "watching", "sold", "risk", "horizon", "satisfaction", "messages_in", "messages_out"}` →
 `{"result": "saved" | "same"}`. Máy (`mcp/obsidian_kb/care.py`) ghi `01-People/_Chăm sóc/<tên> (chăm sóc).md`: mục "Hiện tại" viết lại

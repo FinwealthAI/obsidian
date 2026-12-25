@@ -6,8 +6,9 @@
   2. wikilink `[[đích|nhãn]]` → chữ của nhãn (hoặc đích) đã che.
   3. email, SĐT trong bảng → bí danh; email, SĐT còn lại → [EMAIL] / [SĐT].
   4. tên trong bảng (names, display, tên dài trước) → bí danh. Tên KHÔNG có trong bảng đi nguyên văn (quyết định của chủ,
-     cùng quy tắc chung của 4 dự án).
-  5. số giấy tờ 12 số, số tài khoản và ngày sinh sau từ khoá → nhãn.
+     cùng quy tắc chung của 4 dự án). Tên từ 3 chữ: so không dấu, nên gõ sai dấu vẫn nhận ra.
+  5. số giấy tờ, số tài khoản (kể cả đứng trống không, mã tài khoản chứng khoán), số thẻ, ngày sinh → nhãn.
+  6. địa chỉ nhà → nhãn, trừ quy trình ở 03-Policies (mask(…, address=False)): địa chỉ ở đó là nơi làm thủ tục.
 Ghi (unmask): mã hiện tại và bí danh cũ → tên thường gọi; người đã có hồ sơ trong 01-People → `[[tên-file|Tên]]`.
 """
 
@@ -28,12 +29,40 @@ ID12_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
 ACCOUNT_RE = re.compile(r"(?i)\b(stk|số\s*tài\s*khoản|so\s*tai\s*khoan|tài\s*khoản\s*số|account\s*(?:no|number)"
                         r"|(?:số\s*|so\s*)?tk(?:\s*số|\s*so)?)"
                         r"(\s*[:：.]?\s*)\d[\d\s.-]{4,24}\d")
-DOB_RE = re.compile(r"(?i)\b(ngày\s*sinh|sinh\s*ngày|sinh\s*nhật|năm\s*sinh|date\s*of\s*birth|dob)"
-                    r"(\s*[:：]?\s*)(\d{1,2}[/.-]\d{1,2}(?:[/.-]\d{2,4})?|\d{4})")
+_DAY = (r"(?:ngày\s*)?(?:\d{1,2}\s*[/.-]\s*\d{1,2}(?:\s*[/.-]\s*\d{2,4})?|\d{4}-\d{1,2}-\d{1,2}"
+        r"|\d{1,2}\s*(?:tháng|thang|thg)\s*\d{1,2}(?:\s*,?\s*(?:năm|nam)?\s*\d{4})?|\d{4})")
+DOB_RE = re.compile(rf"(?i)\b(ngày\s*sinh|ngay\s*sinh|sinh\s*ngày|sinh\s*ngay|sinh\s*nhật|sinh\s*nhat|năm\s*sinh|nam\s*sinh|sinh\s*năm|sinh\s*nam|date\s*of\s*birth|dob)"
+                    rf"(\s*(?:[:：]|là|vào|của\s+[^\n\d:]{{1,30}}?(?:là|:))?\s*)({_DAY})(?!\d)")
+# "sinh 12/5/1990", "sinh 12 tháng 5 năm 1990": chỉ khi đủ ngày tháng năm ("phát sinh", "học sinh" thì không)
+BORN_RE = re.compile(r"(?i)(?<!phát )(?<!phat )(?<!học )(?<!tái )\b(sinh\s+)((?:ngày\s*)?\d{1,2}\s*(?:[/.-]|tháng|thang)\s*\d{1,2}\s*(?:[/.-]|,?\s*(?:năm|nam))\s*(?:19|20)\d{2})(?!\d)")
 # số giấy tờ đứng sau từ khoá (kể cả có dấu cách / chấm, CMND 9 số, hộ chiếu chữ + số)
 DOC_RE = re.compile(r"(?i)\b(cccd|cmnd|căn\s*cước(?:\s*công\s*dân)?|can\s*cuoc|chứng\s*minh(?:\s*nhân\s*dân|\s*thư)?"
                     r"|hộ\s*chiếu|ho\s*chieu|passport|bhyt|bảo\s*hiểm\s*y\s*tế)(\s*(?:số|so|no\.?|:|：)?\s*)"
                     r"[A-Za-z]{0,2}\d[\d\s.-]{5,16}\d")
+CARD_RE = re.compile(r"(?<!\d)\d{4}(?:[ -]\d{4}){2,4}(?:[ -]\d{1,3})?(?!\d)")
+_YEARS = re.compile(r"(?:(?:19|20)\d{2}[ -]?)+")
+# dãy liền từ 9 chữ số, không có từ khoá đứng trước: số tài khoản hay ghi trống không. Trừ số tiền: có đơn vị đi kèm, hoặc tròn nghìn
+LONG_RE = re.compile(r"(?<![\w.,-])(?!\d*000(?!\d))\d{9,}(?!\s*(?:₫|(?:đ|vnd|vnđ|đồng)(?!\w)))(?![\d\w-])", re.IGNORECASE)
+# ---- địa chỉ nhà: sau từ khoá ("Địa chỉ: …", "thường trú tại …") thì che tới hết dòng; không có từ khoá thì phải có số nhà kèm
+# tên đường và phường / xã / quận… Viết trống không kiểu "12 Lê Lợi" thì không nhận ra được.
+_UP = "A-Z" + "".join(c for c in map(chr, range(0xC0, 0x1EFA)) if c.isupper())
+_CAPS = rf"[{_UP}\d][\w.]*(?:\s+[{_UP}\d][\w.]*){{0,4}}"
+_UNIT = (r"(?i:phường|xã|thị\s*trấn|quận|huyện|thị\s*xã|thành\s*phố|tỉnh|tp\.?|p\.|q\.|phuong|quan|huyen|thanh\s*pho|tinh)")
+_STREET = r"(?i:đường|phố|ngõ|ngách|hẻm|kiệt|duong|pho|ngo|hem)"
+_HOUSE = r"\d{1,4}[A-Za-z]?(?:/\d{1,4}[A-Za-z]?)*"
+_TAIL = rf"(?:\s*[,\-–]\s*(?:{_UNIT}\s*)?{_CAPS})*"
+ADDRESS_RE = re.compile(
+    r"(?i)\b((?:địa\s*chỉ|dia\s*chi|đ/c|nơi\s*(?:ở|cư\s*trú)|chỗ\s*ở|(?:hộ\s*khẩu\s*)?(?:thường|tạm)\s*trú|hộ\s*khẩu|nhà\s*riêng)"
+    r"(?!\s*(?:email|mail|e-mail|ip|web|url|ví))"
+    r"(?:\s+(?:nhà|liên\s*hệ|liên\s*lạc|giao\s*hàng|nhận\s*hàng|thường\s*trú|tạm\s*trú|hiện\s*tại|hiện\s*nay))?)"
+    r"(\s*(?:[:：]|là|tại|ở)\s*|\s+(?=(?:số\s*(?:nhà\s*)?)?\d))(?!\[|đâu|nào|gì)[^\s;|][^\n;|]{3,200}")
+HOUSE_RE = re.compile(
+    rf"(?<![\w/.,])(?:(?i:số\s*nhà|nhà\s*số|số)\s*)?{_HOUSE},?\s+(?:{_STREET}\s+)?{_CAPS}(?:\s*[,\-–]\s*{_CAPS})?\s*[,\-–]\s*{_UNIT}\s*{_CAPS}{_TAIL}"
+    rf"|(?<![\w/.,])(?i:số\s*nhà|nhà\s*số)\s*{_HOUSE},?\s+(?:{_STREET}\s+)?{_CAPS}{_TAIL}"
+    rf"|(?<![\w/.,])(?:(?i:số)\s*)?{_HOUSE},?\s+{_STREET}\s+{_CAPS}{_TAIL}"
+    rf"|\b(?i:ngõ|ngách|hẻm|kiệt)\s+{_HOUSE},?\s+(?:{_STREET}\s+)?{_CAPS}{_TAIL}")
+# mã tài khoản chứng khoán: 3 số của công ty chứng khoán + chữ + 6 số ("068C123456")
+STOCK_ACCOUNT_RE = re.compile(r"(?<!\w)\d{3}[\s.-]?[A-Z][\s.-]?\d{6}(?!\w)")
 _B = r"(?<![\w])"   # ranh giới chữ cho tên tiếng Việt (\b của re chạy đúng với Unicode, nhưng cần cả hai phía)
 _E = r"(?![\w])"
 
@@ -51,6 +80,15 @@ SENSITIVE_KEYS = [
 def _fold_key(key: str) -> str:
     k = "".join(c for c in unicodedata.normalize("NFD", str(key).lower()) if not unicodedata.combining(c))
     return re.sub(r"[^a-z0-9]+", "_", k.replace("đ", "d")).strip("_")
+
+
+def _flat(text: str) -> str:
+    """Bỏ dấu, chữ thường, GIỮ NGUYÊN độ dài để vị trí khớp dùng được trên chữ gốc."""
+    out = []
+    for c in text:
+        low = unicodedata.normalize("NFD", c)[0].lower()
+        out.append("d" if low == "đ" else low if len(low) == 1 else c)
+    return "".join(out)
 
 
 def nfc(text: str) -> str:
@@ -86,6 +124,9 @@ class Masker:
                     if plain != n and len(plain.split()) >= 2:      # "Tran Van Hung" gõ không dấu; tên một chữ thì không
                         names.setdefault(plain.lower(), e.alias)
         self._names = names
+        self._flat_names = {" ".join(_flat(nfc(n)).split()): a for n, a in names.items() if len(n.split()) >= 3}
+        flat = "|".join(r"\s+".join(map(re.escape, n.split())) for n in sorted(self._flat_names, key=len, reverse=True))
+        self._flat_re = re.compile(f"{_B}(?:{flat}){_E}") if flat else None
         self._name_re = _alternation(list(names))
         self._emails = {m.lower(): e.alias for e in table.entries for m in e.emails}
         self._phones = {_digits(p): e.alias for e in table.entries for p in e.phones if len(_digits(p)) >= 9}
@@ -101,7 +142,17 @@ class Masker:
         e = self.table.by_key(key)
         return e.alias if e else "[mã người]"
 
-    def mask(self, text: str | None) -> str:
+    def _wrong_marks(self, t: str) -> str:
+        """Tên từ 3 chữ gõ sai dấu ("Trần Vân Hùng")."""
+        if self._flat_re is None:
+            return t
+        out, last = [], 0
+        for m in self._flat_re.finditer(_flat(t)):
+            out += [t[last:m.start()], self._flat_names[" ".join(m.group(0).split())]]
+            last = m.end()
+        return "".join(out) + t[last:]
+
+    def mask(self, text: str | None, *, address: bool = True) -> str:
         if not text:
             return text or ""
         t = nfc(text)
@@ -111,11 +162,19 @@ class Masker:
         # số có từ khoá (STK, CCCD…) TRƯỚC SĐT: không để SĐT nuốt nửa số rồi lọt phần đuôi
         t = ACCOUNT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ TÀI KHOẢN]", t)
         t = DOC_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ GIẤY TỜ]", t)
+        t = STOCK_ACCOUNT_RE.sub("[SỐ TÀI KHOẢN]", t)
+        t = CARD_RE.sub(lambda m: m.group(0) if _YEARS.fullmatch(m.group(0)) else "[SỐ THẺ]", t)
         t = PHONE_RE.sub(lambda m: self._phones.get(_digits(m.group(0)), "[SĐT]"), t)
+        t = self._wrong_marks(t)
         if self._name_re:
             t = self._name_re.sub(lambda m: self._names[m.group(0).lower()], t)
         t = DOB_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[NGÀY SINH]", t)
+        t = BORN_RE.sub(lambda m: f"{m.group(1)}[NGÀY SINH]", t)
         t = ID12_RE.sub("[SỐ GIẤY TỜ]", t)
+        t = LONG_RE.sub("[DÃY SỐ]", t)
+        if address:
+            t = ADDRESS_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[ĐỊA CHỈ]", t)
+            t = HOUSE_RE.sub("[ĐỊA CHỈ]", t)
         return t
 
     def _sensitive_key(self, key: str) -> str | None:
