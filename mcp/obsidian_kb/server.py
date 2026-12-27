@@ -20,7 +20,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 import anyio
-from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
 from mcp.types import ToolAnnotations
 from starlette.applications import Starlette
@@ -44,6 +43,7 @@ from .index import Index, window
 from .masking import Masker
 from .people import SECTIONS as PEOPLE_SECTIONS
 from .people import append_line, edit_section
+from .strict import StrictMCP
 from .suggest import Invalid, Reviewer, SuggestionStore, accept, followed_keys
 from .vault import PRIVATE, Conflict, Vault, VaultError, join_frontmatter, nfc, safe_filename, split_frontmatter
 
@@ -319,8 +319,8 @@ def _search_groups(m: Masker, query: str) -> list[list[str]]:
     return groups
 
 
-def build_read(ctx: Ctx) -> MCPServer:
-    mcp = MCPServer(name="obsidian-kb", title="Kho ghi chú Obsidian", instructions=INSTRUCTIONS, version="0.1.0")
+def build_read(ctx: Ctx) -> StrictMCP:
+    mcp = StrictMCP(name="obsidian-kb", title="Kho ghi chú Obsidian", instructions=INSTRUCTIONS, version="0.1.0")
 
     @mcp.tool(annotations=READ_ONLY)
     @_guard
@@ -654,8 +654,8 @@ def _keep_real(new: str, current: str) -> None:
                          "thay cả mục, hoặc để chủ sửa trên Obsidian")
 
 
-def build_write(ctx: Ctx) -> MCPServer:
-    mcp = MCPServer(name="obsidian-kb-write", title="Ghi kho ghi chú Obsidian", instructions=WRITE_INSTRUCTIONS,
+def build_write(ctx: Ctx) -> StrictMCP:
+    mcp = StrictMCP(name="obsidian-kb-write", title="Ghi kho ghi chú Obsidian", instructions=WRITE_INSTRUCTIONS,
                     version="0.1.0")
 
     def writer(m: Masker):
