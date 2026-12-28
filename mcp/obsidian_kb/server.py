@@ -34,7 +34,7 @@ from .gaps import Invalid as GapInvalid
 from .gaps import accept as accept_questions
 from .care import Invalid as CareInvalid
 from .care import save as save_care
-from . import procedures
+from . import guides, procedures
 from .lessons import read as read_lessons
 from .lessons import save as save_lessons
 from .config import Settings
@@ -1046,6 +1046,12 @@ def create_app(ctx: Ctx):
     async def lessons(request):
         return await care_write(request, "bài học soạn tin", lambda item: save_lessons(ctx.vault, ctx.aliases.cached_table(), item))
 
+    async def mail_guides(request):
+        return await care_write(request, "cách đọc thư", lambda item: guides.save(ctx.vault, item))
+
+    async def read_mail_guide(request):
+        return await care_write(request, "", lambda item: guides.read(ctx.vault, item))
+
     async def care_write(request, what, write):
         if (bad := internal_ok(request)) is not None:
             return bad
@@ -1064,7 +1070,8 @@ def create_app(ctx: Ctx):
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
         except VaultError:                          # đang chụp / sao lưu / chủ đang sửa: bên gửi thử lại sau
             return JSONResponse({"error": "kho đang bận"}, status_code=503)
-        log.info("%s: %s", what, result)
+        if what:                                    # chỉ đọc thì không ghi nhật ký: kết quả là nội dung ghi chú
+            log.info("%s: %s", what, result)
         return JSONResponse({"result": result})
 
     async def process_questions(request):
@@ -1111,7 +1118,9 @@ def create_app(ctx: Ctx):
                              Route("/internal/draft-context", draft_material, methods=["POST"]),
                              Route("/internal/procedures", find_procedures, methods=["POST"]),
                              Route("/internal/care-summary", care_summary, methods=["POST"]),
-                             Route("/internal/lessons", lessons, methods=["POST"])],
+                             Route("/internal/lessons", lessons, methods=["POST"]),
+                             Route("/internal/mail-guides", mail_guides, methods=["POST"]),
+                             Route("/internal/mail-guides/read", read_mail_guide, methods=["POST"])],
                      lifespan=lifespan)
 
     async def app(scope, receive, send):
