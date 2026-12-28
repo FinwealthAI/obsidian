@@ -32,6 +32,17 @@ def test_owner_edits_win_and_machine_only_adds(ctx):
     assert got.count("## ") == 2 and "<!--" not in got
 
 
+def test_notes_in_the_old_folder_move_with_owner_edits(ctx):
+    old = f"{guides.OLD_DIR}/{ORG}.md"
+    ctx.vault.write_machine(old, "# Cách đọc thư: bank.test\n\n## Chuyển tiền (28/12/2026)\n\n- Loại: chủ đã sửa\n", message="x")
+    assert "chủ đã sửa" in guides.read(ctx.vault, {"org": ORG}) and guides.DIR.startswith("04-Me/")
+    assert not (ctx.vault.root / guides.OLD_DIR).exists() and (ctx.vault.root / REL).is_file()
+    ctx.vault.write_machine(old, "## Chuyển tiền (28/12/2026)\n\n- Loại: bản cũ\n\n## Thẻ (28/12/2026)\n\n- Loại: phí\n", message="x")
+    assert guides.save(ctx.vault, item("Biến động số dư")) == "saved"                                         # chỗ mới đã có: chỉ thêm mục thiếu
+    got = guides.read(ctx.vault, {"org": ORG})
+    assert [x in got for x in ("chủ đã sửa", "bản cũ", "Loại: phí", "Biến động số dư")] == [True, False, True, True] and ctx.vault.list_machine(guides.OLD_DIR) == []
+
+
 def test_text_cannot_break_the_note(ctx):
     guides.save(ctx.vault, item("Thư <!-- lạ\n## Khác", **{"Lưu ý": "một\n## Mục giả\n--> [[x]]", "Lạ": "bỏ"}))
     got = guides.read(ctx.vault, {"org": ORG})

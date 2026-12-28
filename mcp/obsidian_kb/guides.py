@@ -1,9 +1,9 @@
-"""Sổ tay "Cách đọc thư": mỗi nơi gửi (ngân hàng, công ty chứng khoán…) một ghi chú `03-Policies/_Cách đọc thư/<nơi gửi>.md`, mỗi mẫu thư một mục "## …".
+"""Sổ tay "Cách đọc thư": mỗi nơi gửi (ngân hàng, công ty chứng khoán…) một ghi chú `04-Me/_Cách đọc thư/<nơi gửi>.md`, mỗi mẫu thư một mục "## …".
 
 comm-radar che thư, nhờ agy viết, gửi sang đây (POST /internal/mail-guides), rồi đọc lại (…/read) mỗi khi LLM trên máy đọc thư của nơi đó. Obsidian là nơi gốc:
 chủ sửa, xoá, viết thêm mục tuỳ ý. Máy chỉ thêm mục chưa có, không sửa hay xoá mục nào.
 
-Vùng máy quản lý (thư mục bắt đầu bằng "_"): không vào chỉ mục, nên không lẫn vào kết quả tra quy trình để trả lời khách. Log chỉ ghi số đếm.
+Vùng máy quản lý (thư mục bắt đầu bằng "_"): không vào chỉ mục, trợ lý / MCP không đọc. 03-Policies chỉ dành cho công việc (chủ quyết 28/12/2026). Log chỉ ghi số đếm.
 """
 
 from __future__ import annotations
@@ -15,7 +15,8 @@ from . import care
 from .care import Invalid
 from .vault import Vault, VaultError, split_frontmatter
 
-DIR = "03-Policies/_Cách đọc thư"
+DIR = "04-Me/_Cách đọc thư"
+OLD_DIR = "03-Policies/_Cách đọc thư"         # chỗ cũ, dùng vài giờ ngày 28/12/2026: gặp là chuyển sang DIR
 NOTE = ("<!-- Máy viết từ thư đã che tên và số, LLM trên máy đọc lại trước mỗi thư của nơi này. Sửa, xoá, thêm mục tuỳ ý: máy theo bản ở đây.\n"
         "Dòng \"Loại\" và \"Ghi vào ví\" quyết định cách ghi. -->")
 LABELS = ("Nhận ra", "Đây là", "Loại", "Ghi vào ví", "Lấy số liệu", "Lưu ý")
@@ -38,6 +39,28 @@ def _titles(text: str) -> set[str]:
     return {re.sub(r"\s*\(\d{1,2}/\d{1,2}/\d{4}\)\s*$", "", x[3:]).strip().casefold() for x in text.split("\n") if x.startswith("## ")}
 
 
+def _sections(text: str) -> list[str]:
+    return [p.strip() for p in re.split(r"(?m)^(?=## )", text)[1:]]
+
+
+def move_old(vault: Vault) -> None:
+    """Chuyển ghi chú ở chỗ cũ sang DIR, giữ nguyên chữ chủ đã sửa. Chỗ mới đã có thì chỉ thêm mục còn thiếu. Ghi chỗ mới xong mới xoá chỗ cũ."""
+    for rel in vault.list_machine(OLD_DIR):
+        dest = f"{DIR}/{rel.rsplit('/', 1)[1]}"
+        (text, data), (new, had) = vault.read_machine(rel), vault.read_machine(dest)
+        if text is None:
+            continue
+        more = [p for p in _sections(text) if not _titles(p) <= _titles(new or "")]
+        want = text if new is None else "\n\n".join([new.rstrip("\n"), *more]) + "\n" if more else new
+        if want != new and not vault.write_machine(dest, want, message="cách đọc thư: chuyển sang 04-Me", expect=had):
+            continue                                 # chủ vừa sửa: lượt sau làm lại
+        vault.remove_machine(rel, message="cách đọc thư: chuyển sang 04-Me", expect=data)
+    try:
+        (vault.root / OLD_DIR).rmdir()
+    except OSError:                                  # không có, hoặc còn tệp của chủ
+        pass
+
+
 def parse(raw: Any) -> tuple[str, str, list[tuple[str, list[str]]]]:
     org, add = _org(raw), raw.get("add")
     if not isinstance(add, list) or not 1 <= len(add) <= MAX_ADD:
@@ -55,6 +78,7 @@ def parse(raw: Any) -> tuple[str, str, list[tuple[str, list[str]]]]:
 def save(vault: Vault, raw: Any) -> str:
     """Thêm mục chưa có. Trả "saved" | "same"."""
     org, day, add = parse(raw)
+    move_old(vault)
     for _ in range(3):                               # chủ vừa sửa giữa lúc đọc và ghi: đọc lại rồi ghép lại
         old, data = vault.read_machine(_path(org))
         text, have = old if old is not None else f"# Cách đọc thư: {org}\n\n{NOTE}\n", _titles(old or "")
@@ -71,11 +95,13 @@ def save(vault: Vault, raw: Any) -> str:
 
 def read(vault: Vault, raw: Any) -> str:
     """Phần chữ của ghi chú để đưa cho LLM trên máy, "" khi chưa có. Dài quá thì chỉ lấy các mục đầu cho vừa, không cắt giữa mục."""
-    text, _ = vault.read_machine(_path(_org(raw)))
+    org = _org(raw)
+    move_old(vault)
+    text, _ = vault.read_machine(_path(org))
     body = _COMMENT.sub("", split_frontmatter(text or "")[1])
     out = ""
-    for part in re.split(r"(?m)^(?=## )", body)[1:]:
+    for part in _sections(body):
         if len(out) + len(part) > MAX_READ:
             break
-        out += part.strip() + "\n\n"
+        out += part + "\n\n"
     return out.strip()
