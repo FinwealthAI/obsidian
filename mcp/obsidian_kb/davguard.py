@@ -16,6 +16,7 @@ from __future__ import annotations
 import http.client
 import logging
 import os
+import posixpath
 import unicodedata
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import unquote, urlsplit
@@ -35,14 +36,14 @@ MAX_CHUNKED = 200 * 1024 * 1024    # thân gửi kiểu chunked (không có Cont
 
 
 def _segments(path: str) -> list[str]:
-    raw = unquote(urlsplit(path).path or "/")
+    raw = posixpath.normpath(unquote(urlsplit(path).path or "/"))      # ".." cũng được máy chủ WebDAV gộp lại như vậy
     return [unicodedata.normalize("NFC", p).strip() for p in raw.split("/") if p.strip() and p != "."]
 
 
 def protected(path: str, vault_name: str) -> str | None:
     """Tên thư mục được bảo vệ mà `path` trỏ đúng vào (không phải file / thư mục con bên trong), hoặc None."""
     parts = _segments(path)
-    vault = vault_name.casefold()
+    vault = unicodedata.normalize("NFC", vault_name).casefold()
     if not parts:
         return "/"
     if parts[0].casefold() != vault:

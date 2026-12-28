@@ -93,3 +93,57 @@ def test_api_and_assistant_cannot_read(ctx):
         except Exception as exc:  # noqa: BLE001 — tool từ chối
             out = str(exc)
         assert "Luồng BIMAT" not in out
+
+
+# ------------------------------------------------------------------ lỗi Gemini soi ra 28/12/2026
+def _write(ctx, text, name=T):
+    (ctx.vault.root / rules.DIR / f"{name}.md").write_text(text, encoding="utf-8")
+
+
+def test_log_failure_does_not_undo_or_repeat_the_edit(ctx):
+    rules.seed(ctx.vault, SEED)
+    _write(ctx, "x" * 600_000, rules.LOG)                                                             # nhật ký quá lớn: không ghi được, nhưng dòng đã vào ghi chú
+    assert edit(ctx, text="- Dòng máy thêm", why="TÔI dặn") == "saved"
+    _write(ctx, "# Nhật ký sửa\n\n" + "".join(f"## {n}\n\n- Thêm: a\n\n" for n in range(rules.MAX_ENTRIES + 50)), rules.LOG)
+    assert edit(ctx, text="- Dòng nữa", why="TÔI dặn") == "saved"
+    log = (ctx.vault.root / rules.DIR / f"{rules.LOG}.md").read_text(encoding="utf-8")
+    assert log.count("## ") == rules.MAX_ENTRIES and log.index("Dòng nữa") < log.index("## 0")
+
+
+def test_comments_and_empty_notes_are_left_alone(ctx):
+    rules.seed(ctx.vault, SEED)
+    a, b, c = SEED["lines"]
+    _write(ctx, f"# {T}\n\n{a}\n<!--\n{b}\n-->\n%% - Tắt tạm %%\n%%\n- Tắt cả cụm\n%%\n# Ngoại lệ\n- Dòng tôi")
+    assert rules.read(ctx.vault, {})[T].split("\n") == [a, "# Ngoại lệ", "- Dòng tôi"]
+    before = (ctx.vault.root / REL).read_text(encoding="utf-8")
+    assert edit(ctx, old=b, text="- Khác") == "gone" and (ctx.vault.root / REL).read_text(encoding="utf-8") == before
+    _write(ctx, f"# {T}\n\n{rules.NOTE}\n\n")
+    assert edit(ctx, text="- Một dòng") == "gone" and rules.read(ctx.vault, {})[T] == ""
+
+
+def test_replacing_with_a_line_already_there_drops_the_old_one(ctx):
+    rules.seed(ctx.vault, SEED)
+    assert edit(ctx, old=SEED["lines"][1], text=SEED["lines"][2]) == "saved"
+    assert rules.read(ctx.vault, {})[T].split("\n") == [SEED["lines"][0], SEED["lines"][2]]
+
+
+def test_new_first_line_goes_to_the_top(ctx):
+    rules.seed(ctx.vault, SEED)
+    assert edit(ctx, text="- Mở đầu", before=SEED["lines"][0]) == "saved" and edit(ctx, text="- Giữa", after="- không còn", before=SEED["lines"][2]) == "saved"
+    assert rules.read(ctx.vault, {})[T].split("\n") == ["- Mở đầu", *SEED["lines"][:2], "- Giữa", SEED["lines"][2]]
+
+
+def test_decomposed_accents_still_match(ctx):
+    import unicodedata
+    rules.seed(ctx.vault, SEED)
+    _write(ctx, unicodedata.normalize("NFD", (ctx.vault.root / REL).read_text(encoding="utf-8")))
+    assert edit(ctx, old=SEED["lines"][1], text="- Đổi rồi") == "saved" and "- Đổi rồi" in rules.read(ctx.vault, {})[T]
+
+
+def test_one_bad_file_does_not_block_the_rest_and_learned_lines_survive_cutting(ctx):
+    rules.seed(ctx.vault, SEED)
+    _write(ctx, "x" * 600_000, "Rác")
+    assert set(rules.read(ctx.vault, {})) == {T}
+    _write(ctx, "chữ " * 5000 + f"\n- hai\n\n{rules.LEARNED}\n\n- Dòng máy học\n")
+    got = rules.read(ctx.vault, {})[T]
+    assert got.endswith("- Dòng máy học") and got.startswith("chữ chữ") and len(got) <= rules.MAX_READ

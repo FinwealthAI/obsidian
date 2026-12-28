@@ -18,6 +18,8 @@ V = "obsidian-kb"
     ("DELETE", "/obsidian-kb/00-Inbox/", None, "00-Inbox"),
     ("DELETE", "/obsidian-kb/02-meetings/", None, "02-meetings"),            # không phân biệt hoa thường
     ("DELETE", "/obsidian-kb/%30%31-People", None, "01-People"),             # mã hoá URL
+    ("DELETE", "/obsidian-kb/04-Me/x/../_Cách trích việc", None, "04-Me/_Cách trích việc"),
+    ("DELETE", "/obsidian-kb/00-Inbox/x/%2e%2e", None, "00-Inbox"),
     ("DELETE", "/obsidian-kb/", None, "obsidian-kb"),
     ("DELETE", "/", None, "/"),
     ("MOVE", "/obsidian-kb/03-Policies", "https://h:8751/obsidian-kb/Cũ", "03-Policies"),
