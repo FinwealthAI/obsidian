@@ -158,6 +158,8 @@ Máy (`mcp/obsidian_kb/lessons.py`) ghi điều rút ra khi chủ sửa hay bỏ
 → `{"result": "saved" | "same"}`; `POST /internal/mail-guides/read` `{"org"}` → `{"result": "<chữ của ghi chú>"}`. Máy (`mcp/obsidian_kb/guides.py`) giữ mỗi nơi gửi một
 ghi chú `04-Me/_Cách đọc thư/<nơi gửi>.md`, mỗi mẫu thư một mục. agy viết từ thư comm-radar đã che, LLM trên máy đọc trước mỗi thư của nơi đó.
 Đây là nơi gốc: chủ sửa, xoá, thêm mục tuỳ ý, máy chỉ thêm mục chưa có. Trợ lý / MCP không đọc.
+Chủ đổi loại cùng một mẫu thư từ hai lần trên Ví: `POST /internal/mail-guides/fix` `{"org", "title", "text", "day"}` nối dòng "Bạn đã sửa" vào cuối mục đó
+→ `saved` | `same` | `gone` (mục đã bị chủ xoá hay đổi tên thì không viết lại).
 
 ### Gợi ý hồ sơ từ comm-radar (duyệt trong Obsidian)
 

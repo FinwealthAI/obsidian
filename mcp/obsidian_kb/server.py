@@ -1049,6 +1049,9 @@ def create_app(ctx: Ctx):
     async def mail_guides(request):
         return await care_write(request, "cách đọc thư", lambda item: guides.save(ctx.vault, item))
 
+    async def fix_mail_guide(request):
+        return await care_write(request, "sửa cách đọc thư", lambda item: guides.fix(ctx.vault, item))
+
     async def read_mail_guide(request):
         return await care_write(request, "", lambda item: guides.read(ctx.vault, item))
 
@@ -1120,6 +1123,7 @@ def create_app(ctx: Ctx):
                              Route("/internal/care-summary", care_summary, methods=["POST"]),
                              Route("/internal/lessons", lessons, methods=["POST"]),
                              Route("/internal/mail-guides", mail_guides, methods=["POST"]),
+                             Route("/internal/mail-guides/fix", fix_mail_guide, methods=["POST"]),
                              Route("/internal/mail-guides/read", read_mail_guide, methods=["POST"])],
                      lifespan=lifespan)
 

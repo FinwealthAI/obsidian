@@ -43,6 +43,22 @@ def test_notes_in_the_old_folder_move_with_owner_edits(ctx):
     assert [x in got for x in ("chủ đã sửa", "bản cũ", "Loại: phí", "Biến động số dư")] == [True, False, True, True] and ctx.vault.list_machine(guides.OLD_DIR) == []
 
 
+def test_owner_corrections_go_into_the_right_section(ctx):
+    guides.save(ctx.vault, item("Biên lai", "Biến động số dư"))
+    say = {"org": ORG, "day": "2026-12-29", "title": "biên LAI", "text": 'có chữ "nộp tiền" thì Loại là nạp chứng khoán\n## Giả'}
+    assert [guides.fix(ctx.vault, say), guides.fix(ctx.vault, {**say, "day": "2026-12-30"})] == ["saved", "same"]
+    got = guides.read(ctx.vault, {"org": ORG})
+    first, second = got.split("\n\n## ")
+    assert first.endswith('- Ghi vào ví: có\n- Bạn đã sửa: có chữ "nộp tiền" thì Loại là nạp chứng khoán ## Giả (29/12/2026)') and "Bạn đã sửa" not in second
+    assert guides.fix(ctx.vault, {**say, "title": "Biến động số dư"}) == "saved" and guides.read(ctx.vault, {"org": ORG}).endswith("(29/12/2026)")
+    path = ctx.vault.root / REL
+    path.write_text(path.read_text(encoding="utf-8").replace("## Biên lai", "## Tên chủ đặt"), encoding="utf-8")
+    before = path.read_text(encoding="utf-8")
+    assert guides.fix(ctx.vault, say) == "gone" and guides.fix(ctx.vault, {**say, "org": "la.test"}) == "gone" and path.read_text(encoding="utf-8") == before
+    with pytest.raises(guides.Invalid):
+        guides.fix(ctx.vault, {**say, "text": ""})
+
+
 def test_text_cannot_break_the_note(ctx):
     guides.save(ctx.vault, item("Thư <!-- lạ\n## Khác", **{"Lưu ý": "một\n## Mục giả\n--> [[x]]", "Lạ": "bỏ"}))
     got = guides.read(ctx.vault, {"org": ORG})
@@ -70,6 +86,8 @@ def test_api_and_assistant_cannot_read(ctx):
         assert client.post("/internal/mail-guides", headers={**h, "authorization": "Bearer sai"}, json=item("Thư BIMAT")).status_code == 401
         assert client.post("/internal/mail-guides/read", headers={**h, "authorization": "Bearer sai"}, json={"org": ORG}).status_code == 401
         assert client.post("/internal/mail-guides", headers=h, json={**item("Thư BIMAT"), "org": "../x"}).status_code == 422
+        assert client.post("/internal/mail-guides/fix", headers={**h, "authorization": "Bearer sai"}, json={}).status_code == 401
+        assert client.post("/internal/mail-guides/fix", headers=h, json={"org": ORG, "title": "Lạ lắm", "text": "abc", "day": "2026-12-29"}).json() == {"result": "gone"}
         assert client.post("/internal/mail-guides", headers=h, json=item("Thư BIMAT")).json() == {"result": "saved"}
         assert "Thư BIMAT" in client.post("/internal/mail-guides/read", headers=h, json={"org": ORG}).json()["result"]
     ctx.index.refresh(force=True)
