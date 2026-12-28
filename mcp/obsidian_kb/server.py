@@ -34,7 +34,7 @@ from .gaps import Invalid as GapInvalid
 from .gaps import accept as accept_questions
 from .care import Invalid as CareInvalid
 from .care import save as save_care
-from . import guides, procedures
+from . import guides, procedures, rules
 from .lessons import read as read_lessons
 from .lessons import save as save_lessons
 from .config import Settings
@@ -1055,6 +1055,15 @@ def create_app(ctx: Ctx):
     async def read_mail_guide(request):
         return await care_write(request, "", lambda item: guides.read(ctx.vault, item))
 
+    async def seed_flow_rules(request):
+        return await care_write(request, "cách trích việc", lambda item: rules.seed(ctx.vault, item))
+
+    async def edit_flow_rules(request):
+        return await care_write(request, "sửa cách trích việc", lambda item: rules.edit(ctx.vault, item))
+
+    async def read_flow_rules(request):
+        return await care_write(request, "", lambda item: rules.read(ctx.vault, item))
+
     async def care_write(request, what, write):
         if (bad := internal_ok(request)) is not None:
             return bad
@@ -1124,7 +1133,10 @@ def create_app(ctx: Ctx):
                              Route("/internal/lessons", lessons, methods=["POST"]),
                              Route("/internal/mail-guides", mail_guides, methods=["POST"]),
                              Route("/internal/mail-guides/fix", fix_mail_guide, methods=["POST"]),
-                             Route("/internal/mail-guides/read", read_mail_guide, methods=["POST"])],
+                             Route("/internal/mail-guides/read", read_mail_guide, methods=["POST"]),
+                             Route("/internal/flow-rules/seed", seed_flow_rules, methods=["POST"]),
+                             Route("/internal/flow-rules/edit", edit_flow_rules, methods=["POST"]),
+                             Route("/internal/flow-rules/read", read_flow_rules, methods=["POST"])],
                      lifespan=lifespan)
 
     async def app(scope, receive, send):

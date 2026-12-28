@@ -161,6 +161,16 @@ ghi chú `04-Me/_Cách đọc thư/<nơi gửi>.md`, mỗi mẫu thư một mụ
 Chủ đổi loại cùng một mẫu thư từ hai lần trên Ví: `POST /internal/mail-guides/fix` `{"org", "title", "text", "day"}` nối dòng "Bạn đã sửa" vào cuối mục đó
 → `saved` | `same` | `gone` (mục đã bị chủ xoá hay đổi tên thì không viết lại).
 
+### Cách trích việc
+
+`04-Me/_Cách trích việc/<tên luồng>.md` (`mcp/obsidian_kb/rules.py`): mỗi luồng trích việc của comm-radar một ghi chú, mỗi ý một dòng. LLM trên máy đọc lại mỗi lần trích.
+Đây là nơi gốc: chủ sửa, xoá, thêm dòng tuỳ ý; xoá cả ghi chú thì máy viết lại bản gốc. Trợ lý / MCP không đọc. Cùng token:
+
+- `POST /internal/flow-rules/seed` `{"title", "about", "lines": [...]}` → `saved` | `same` (đã có thì không đụng vào).
+- `POST /internal/flow-rules/edit` `{"title", "old", "text", "after", "why", "day"}` → `saved` | `same` | `gone`. Thay, bỏ, hoặc thêm một dòng; dòng cũ phải còn
+  y nguyên từng chữ, chủ đã sửa hay xoá thì `gone`. Có `why` thì thêm một mục vào `_Nhật ký sửa.md`.
+- `POST /internal/flow-rules/read` `{}` → `{"result": {"<tên luồng>": "<chữ>"}}`.
+
 ### Gợi ý hồ sơ từ comm-radar (duyệt trong Obsidian)
 
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
@@ -203,7 +213,7 @@ Sửa ở bảng bí danh comm-radar (thêm tên đó vào người đúng), ho�
 `/healthz` báo `people.unlinked` (chỉ số đếm).
 
 **Vùng máy quản lý**: mọi đường dẫn có thành phần bắt đầu bằng `_` (vd `01-People/_Chưa nhận ra.md`) do máy chủ tự viết
-lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè) — trừ `_Chăm sóc/`, `_Bài học soạn tin/`, `_Cách đọc thư/`, tick
+lại; MCP không đọc / không ghi, không vào chỉ mục tìm kiếm. Chủ không sửa ở đó (sẽ bị ghi đè) — trừ `_Chăm sóc/`, `_Bài học soạn tin/`, `_Cách đọc thư/`, `_Cách trích việc/`, tick
 duyệt ở `_Gợi ý hồ sơ.md` và viết vào file `_Danh bạ/` để lập hồ sơ.
 
 ## Gõ tên là ra người (danh bạ gợi ý tên)
@@ -226,7 +236,7 @@ mục của mẫu hồ sơ.
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
-`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc`, `04-Me/_Bài học soạn tin`, `04-Me/_Cách đọc thư` và chính thư mục vault: davguard
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc`, `04-Me/_Bài học soạn tin`, `04-Me/_Cách đọc thư`, `04-Me/_Cách trích việc` và chính thư mục vault: davguard
 (`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc
