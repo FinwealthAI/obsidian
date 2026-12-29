@@ -171,6 +171,8 @@ Chủ đổi loại cùng một mẫu thư từ hai lần trên Ví: `POST /inte
   y nguyên từng chữ, chủ đã sửa hay xoá thì `gone`. Có `why` thì thêm một mục vào `_Nhật ký sửa.md`.
 - `POST /internal/flow-rules/read` `{}` → `{"result": {"<tên luồng>": "<chữ>"}}`.
 
+Thêm `"area": "care"` vào cả ba lời gọi thì là quy trình chăm sóc khách ở `04-Me/_Cách chăm sóc khách/`, cùng cách làm, nhật ký riêng.
+
 ### Gợi ý hồ sơ từ comm-radar (duyệt trong Obsidian)
 
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
@@ -236,7 +238,7 @@ mục của mẫu hồ sơ.
 
 ## Thư mục hệ thống không xoá / đổi tên được
 
-`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc`, `04-Me/_Bài học soạn tin`, `04-Me/_Cách đọc thư`, `04-Me/_Cách trích việc` và chính thư mục vault: davguard
+`00-Inbox`, `01-People`, `02-Meetings`, `03-Policies`, `04-Me`, `99-Templates`, `01-People/_Danh bạ`, `01-People/_Chăm sóc`, `04-Me/_Bài học soạn tin`, `04-Me/_Cách đọc thư`, `04-Me/_Cách trích việc`, `04-Me/_Cách chăm sóc khách` và chính thư mục vault: davguard
 (`mcp/obsidian_kb/davguard.py`) trả 403 khi Remotely Save gửi lệnh xoá / đổi tên đúng các thư mục này (hoặc chép / chuyển
 đè lên chúng). File và thư mục con bên trong vẫn xoá / đổi tên bình thường; bản cũ nằm trong lịch sử git (chụp 5 phút).
 Lỡ xoá thư mục trên iPhone: lần đồng bộ đó báo lỗi 403 cho thư mục ấy — tạo lại thư mục cùng tên trên iPhone (hoặc

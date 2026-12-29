@@ -1,4 +1,5 @@
-"""Quy trình trích việc: mỗi luồng của comm-radar (chat riêng, nhóm, email, mail công ty…) một ghi chú `04-Me/_Cách trích việc/<tên luồng>.md`.
+"""Quy trình của comm-radar, mỗi luồng một ghi chú: trích việc (chat riêng, nhóm, email, mail công ty…) ở `04-Me/_Cách trích việc/<tên luồng>.md`,
+chăm sóc khách (đọc tin khách, soạn nháp, chọn chủ đề, tin nóng…) ở `04-Me/_Cách chăm sóc khách/<tên luồng>.md` (`"area": "care"` trong lời gọi).
 
 comm-radar gửi bản gốc sang một lần (POST /internal/flow-rules/seed), rồi cứ vài phút đọc lại cả thư mục (…/read) để đưa vào câu hỏi cho LLM trên máy.
 Obsidian là nơi gốc: chủ sửa, xoá, viết thêm dòng tuỳ ý. Hằng ngày agy rút điều cần viết thêm hay sửa từ cách chủ xử lý việc (…/edit): dòng sửa chỉ được thay
@@ -19,11 +20,16 @@ from .care import Invalid
 from .vault import Vault, VaultError, split_frontmatter
 
 DIR = "04-Me/_Cách trích việc"
+DIRS = {"": DIR, "care": "04-Me/_Cách chăm sóc khách"}
+WHAT = {"": "cách trích việc", "care": "cách chăm sóc"}      # chữ trong lịch sử sao lưu và log
 LOG = "_Nhật ký sửa"
 LEARNED = "## Rút từ cách TÔI xử lý (trái với dòng ở trên thì theo dòng ở đây)"
 NOTE = ("<!-- LLM trên máy đọc ghi chú này mỗi lần trích việc. Sửa, xoá, thêm dòng tuỳ ý, vài phút sau máy theo bản ở đây; mỗi ý một dòng.\n"
         "Chữ như commitment=\"confirmed\" là tên ô máy điền, sửa câu thì giữ nguyên chữ đó. {tên TÔI} là các tên gọi của bạn.\n"
         "Xoá cả ghi chú thì máy viết lại bản gốc. Đừng đổi tên ghi chú. -->")
+CARE_NOTE = ("<!-- Máy đọc ghi chú này mỗi lần làm việc này. Sửa, xoá, thêm dòng tuỳ ý, vài phút sau máy theo bản ở đây; mỗi ý một dòng.\n"
+             "Chữ tiếng Anh như wants_decision, holding là tên ô máy điền, sửa câu thì giữ nguyên chữ đó. TÔI là bạn, KHÁCH là khách của bạn.\n"
+             "Đừng ghi tên khách: dòng có tên người thì máy không gửi cho AI ngoài. Xoá cả ghi chú thì máy viết lại bản gốc. Đừng đổi tên ghi chú. -->")
 LOG_NOTE = "<!-- Mỗi lần máy tự sửa một quy trình thì ghi ở đây, mới nhất ở trên. Không ưng thì sửa thẳng trong ghi chú của luồng đó, máy không viết lại. -->"
 MAX_LINES, MAX_LINE, MAX_READ, MAX_LOG, MAX_ENTRIES = 80, 1200, 9000, 300, 300
 _TITLE = re.compile(r"[^\W_][\w ,-]{1,58}[^\W_]")
@@ -39,8 +45,15 @@ def _title(raw: Any) -> str:
     return title
 
 
-def _path(title: str) -> str:
-    return f"{DIR}/{title}.md"
+def _area(raw: Any) -> str:
+    area = raw.get("area", "") if isinstance(raw, dict) else ""
+    if not isinstance(area, str) or area not in DIRS:
+        raise Invalid("area không có")
+    return area
+
+
+def _path(title: str, area: str = "") -> str:
+    return f"{DIRS[area]}/{title}.md"
 
 
 def line_of(raw: Any) -> str:
@@ -55,15 +68,15 @@ def line_of(raw: Any) -> str:
 
 def seed(vault: Vault, raw: Any) -> str:
     """Tạo ghi chú khi chưa có. Trả "saved" | "same"."""
-    title, lines = _title(raw), raw.get("lines")
+    title, area, lines = _title(raw), _area(raw), raw.get("lines")
     if not isinstance(lines, list) or len(lines) > MAX_LINES or not any(line_of(x) for x in lines):
         raise Invalid(f"lines phải là danh sách tối đa {MAX_LINES} dòng")
-    old, _ = vault.read_machine(_path(title))
+    old, _ = vault.read_machine(_path(title, area))
     if old is not None:
         return "same"
     about = care._line(raw.get("about"), 200)
-    text = "\n".join([f"# {title}", "", NOTE, "", *([f"<!-- {about} -->", ""] if about else []), *(line_of(x) for x in lines)]).rstrip() + "\n"
-    if vault.write_machine(_path(title), text, message="cách trích việc: bản gốc", expect=None):
+    text = "\n".join([f"# {title}", "", CARE_NOTE if area == "care" else NOTE, "", *([f"<!-- {about} -->", ""] if about else []), *(line_of(x) for x in lines)]).rstrip() + "\n"
+    if vault.write_machine(_path(title, area), text, message=f"{WHAT[area]}: bản gốc", expect=None):
         return "saved"
     raise VaultError("ghi chú đang được sửa, thử lại sau")
 
@@ -99,13 +112,13 @@ def _add_at(rows: list[str | None], after: str, before: str) -> int | None:
 def edit(vault: Vault, raw: Any) -> str:
     """{"title", "old", "text", "after", "before", "why", "day"}. old + text = thay dòng; chỉ old = bỏ dòng; chỉ text = thêm dòng (sau `after`, trước `before`, hoặc cuối
     mục máy học). Trả "saved" | "same" | "gone" (không còn đúng dòng cũ, không còn ghi chú hay ghi chú trống: chủ đã sửa, để yên)."""
-    title, day = _title(raw), care._day(raw.get("day"))
+    title, area, day = _title(raw), _area(raw), care._day(raw.get("day"))
     old, text, after, before = (line_of(raw.get(k)) for k in ("old", "text", "after", "before"))
     why = care._line(raw.get("why"), MAX_LOG)
     if not old and not text:
         raise Invalid("không có gì để sửa")
     for _ in range(3):                               # chủ vừa sửa giữa lúc đọc và ghi: đọc lại
-        now, data = vault.read_machine(_path(title))
+        now, data = vault.read_machine(_path(title, area))
         if now is None:
             return "gone"
         now = now.rstrip("\n")
@@ -127,27 +140,27 @@ def edit(vault: Vault, raw: Any) -> str:
             if at is None and (after or before):
                 return "gone"
             rows[len(rows) if at is None else at:len(rows) if at is None else at] = ["", LEARNED, "", text] if at is None else [text]
-        if vault.write_machine(_path(title), "\n".join(rows) + "\n", message="cách trích việc: máy sửa", expect=data):
+        if vault.write_machine(_path(title, area), "\n".join(rows) + "\n", message=f"{WHAT[area]}: máy sửa", expect=data):
             if why:
-                _log(vault, title, day, old, text, why)
+                _log(vault, area, title, day, old, text, why)
             return "saved"
     raise VaultError("ghi chú đang được sửa, thử lại sau")
 
 
-def _log(vault: Vault, title: str, day: str, old: str, text: str, why: str) -> None:
+def _log(vault: Vault, area: str, title: str, day: str, old: str, text: str, why: str) -> None:
     """Nhật ký chỉ để chủ xem: không ghi được thì thôi, quy trình đã sửa xong."""
     entry = [f"## {day[8:]}/{day[5:7]}/{day[:4]}: {title}", "", *([f"- Trước: {old.strip().lstrip('- ')}"] if old else []),
              *([f"- {'Sau' if old else 'Thêm'}: {text.strip().lstrip('- ')}"] if text else ["- Bỏ dòng này"]), f"- Vì sao: {why}"]
     head = f"# Nhật ký sửa\n\n{LOG_NOTE}\n"
     try:
         for _ in range(3):
-            now, data = vault.read_machine(_path(LOG))
+            now, data = vault.read_machine(_path(LOG, area))
             parts = re.split(r"(?m)^(?=## )", now if now is not None else head)
             want = "\n\n".join(x.strip("\n") for x in [parts[0], "\n".join(entry), *parts[1:MAX_ENTRIES]]) + "\n"
-            if vault.write_machine(_path(LOG), want, message="cách trích việc: nhật ký", expect=data):
+            if vault.write_machine(_path(LOG, area), want, message=f"{WHAT[area]}: nhật ký", expect=data):
                 return
     except VaultError:
-        log.warning("cách trích việc: không ghi được nhật ký")
+        log.warning("%s: không ghi được nhật ký", WHAT[area])
 
 
 def _head(lines: list[str], room: int) -> list[str]:
@@ -163,15 +176,15 @@ def _head(lines: list[str], room: int) -> list[str]:
 
 def read(vault: Vault, raw: Any) -> dict[str, str]:
     """{tên luồng: phần chữ} của mọi ghi chú, đã bỏ chú thích và tên ghi chú. Dài quá thì lấy các dòng đầu và mục máy học cho vừa. Ghi chú nào hỏng thì bỏ qua ghi chú đó."""
-    out = {}
-    for rel in vault.list_machine(DIR):
+    out, area = {}, _area(raw)
+    for rel in vault.list_machine(DIRS[area]):
         title = rel.rsplit("/", 1)[1][:-3]
         if title == LOG:
             continue
         try:
             text, _ = vault.read_machine(rel)
         except VaultError:
-            log.warning("cách trích việc: một ghi chú không đọc được")
+            log.warning("%s: một ghi chú không đọc được", WHAT[area])
             continue
         body = [x for x in _live(text or "") if x is not None]
         at = body.index(LEARNED) if LEARNED in body else len(body)

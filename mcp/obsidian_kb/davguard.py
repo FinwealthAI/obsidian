@@ -23,7 +23,7 @@ from urllib.parse import unquote, urlsplit
 
 from .vault import FOLDERS
 
-MACHINE_DIRS = ("01-People/_Danh bạ", "01-People/_Chăm sóc", "04-Me/_Bài học soạn tin", "04-Me/_Cách đọc thư", "04-Me/_Cách trích việc")
+MACHINE_DIRS = ("01-People/_Danh bạ", "01-People/_Chăm sóc", "04-Me/_Bài học soạn tin", "04-Me/_Cách đọc thư", "04-Me/_Cách trích việc", "04-Me/_Cách chăm sóc khách")
 
 log = logging.getLogger("obsidian_kb.davguard")
 

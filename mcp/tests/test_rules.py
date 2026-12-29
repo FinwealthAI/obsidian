@@ -74,6 +74,20 @@ def test_bad_edits_are_refused(ctx):
             edit(ctx, **bad)
 
 
+def test_care_notes_live_in_their_own_folder(ctx):
+    care = {"area": "care"}
+    assert [rules.seed(ctx.vault, SEED), rules.seed(ctx.vault, {**SEED, **care, "lines": ["- Nói ý chính trước"]})] == ["saved", "saved"]      # trùng tên, khác thư mục
+    assert rules.read(ctx.vault, care) == {T: "- Nói ý chính trước"} and rules.read(ctx.vault, {})[T] == "\n".join(SEED["lines"])
+    assert edit(ctx, **care, text="- Chúc ngắn thôi", why="TÔI sửa ba lần") == "saved"
+    assert "Chúc ngắn thôi" in rules.read(ctx.vault, care)[T] and "Chúc ngắn thôi" not in rules.read(ctx.vault, {})[T]
+    folder = ctx.vault.root / rules.DIRS["care"]
+    assert "TÔI sửa ba lần" in (folder / f"{rules.LOG}.md").read_text(encoding="utf-8") and not (ctx.vault.root / rules.DIR / f"{rules.LOG}.md").exists()
+    assert "KHÁCH là khách của bạn" in (folder / f"{T}.md").read_text(encoding="utf-8")
+    for bad in ("x", "../", 5, None):
+        with pytest.raises(rules.Invalid):
+            rules.read(ctx.vault, {"area": bad})
+
+
 def test_api_and_assistant_cannot_read(ctx):
     s = dataclasses.replace(ctx.settings, internal_token="k" * 32, autolink_interval_s=0)
     c = Ctx(s, ctx.vault, ctx.index, ctx.aliases, gaps=GapStore(":memory:"), store=SuggestionStore(":memory:"))
