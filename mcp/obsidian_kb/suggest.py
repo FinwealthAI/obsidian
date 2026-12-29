@@ -14,6 +14,9 @@ Obsidian là nơi DUY NHẤT lưu thông tin cá nhân người; comm-radar khô
    ghi vào file danh bạ của người đó, không có file danh bạ thì máy lập hồ sơ mới.
 3. Gợi ý đã duyệt được ghi vào hồ sơ khi hồ sơ đã đứng yên ≥ 30 phút (như gắn mã), kiểm version trước khi ghi.
    File gợi ý chỉ viết lại khi đã đứng yên ≥ 5 phút và không đổi kể từ lúc máy đọc tick.
+4. Trang của khách ở comm-radar (chủ chọn 29/12/2026): `POST /internal/person-profile` đọc hồ sơ một người và gợi ý đang chờ,
+   `POST /internal/person-profile/save` nhận điều chủ tự nhập (`owner`), gợi ý chủ bấm nhận hay bỏ. Chủ vừa bấm nên ghi ngay, không đợi
+   đứng yên; chưa có hồ sơ thì lập luôn. comm-radar chỉ hiện, không lưu.
 Log chỉ ghi số đếm.
 """
 
@@ -35,6 +38,7 @@ from typing import Any
 
 from .aliases import AliasTable
 from .dates import anniversaries, month_day
+from .directory import untouched
 from .index import PERSON_KEY_RE, Index, fold
 from .people import append_once, edit_section, new_dossier
 from .vault import FRONTMATTER_RE, Conflict, Vault, VaultError, join_frontmatter, safe_filename, split_frontmatter
@@ -47,12 +51,15 @@ KINDS = {"birthday": "Ngày sinh", "anniversary": "Ngày kỷ niệm", "interest
          "work": "Công việc", "preference": "Khẩu vị / kiêng", "note": "Ghi chú", "style": "Phong cách"}
 DATE_KINDS = ("birthday", "anniversary")
 AUTO_SOURCES = ("zalo",)            # nguồn được ghi ngày sinh không cần chủ tick
+OWNER = "owner"                     # chủ tự nhập hay tự bấm nhận ở comm-radar: ghi ngay, được lập hồ sơ, ngày sinh thì thay ngày cũ
 FOLLOWED = "followed"               # nguồn của gợi ý về người chưa có hồ sơ: chủ tick thì được lập hồ sơ
 STATES = ("pending", "approved", "applied", "rejected")
 MAX_VALUE = 200
 MAX_ITEMS = 50
 MAX_PENDING_PERSON = 20
 MAX_PENDING_TOTAL = 300
+SHOWN = ("Thông tin cá nhân", "Phong cách làm việc", "Hoạt động", "Ghi chú")      # mục hiện ở trang của khách bên comm-radar
+MAX_SHOWN = 60
 # chuỗi phá cấu trúc Markdown / YAML / file duyệt: không nhận (gợi ý từ tin người khác — chống chèn)
 _BAD = ("[[", "]]", "---", "^g", "```", "<!--", "-->", "- [", "\\")
 _ISO = re.compile(r"^(?:(\d{4})-)?(\d{2})-(\d{2})$")
@@ -156,6 +163,26 @@ class SuggestionStore:
             self.db.commit()
             return "new" if cur.rowcount else "seen"     # tiến trình khác vừa thêm đúng mục này
 
+    def owner_add(self, person_key: str, kind: str, value: str, day: str = "") -> None:
+        """Chủ tự nhập: luôn ghi, kể cả ý chủ từng bỏ hay đã ghi rồi mà xoá khỏi hồ sơ."""
+        now = self.clock()
+        with self._lock:
+            self.db.execute("INSERT INTO suggestions (person_key, kind, value, day, value_key, state, source, created_at, updated_at)"
+                            " VALUES (?,?,?,?,?,'approved',?,?,?) ON CONFLICT (person_key, kind, value_key) DO UPDATE SET"
+                            " value = excluded.value, day = excluded.day, state = 'approved', source = excluded.source, updated_at = excluded.updated_at",
+                            (person_key, kind, value, day, value_key(kind, value, day), OWNER, now, now))
+            self.db.commit()
+
+    def owner_accept(self, ids: list[int]) -> int:
+        """Chủ bấm nhận gợi ý ở comm-radar."""
+        if not ids:
+            return 0
+        with self._lock:
+            cur = self.db.execute(f"UPDATE suggestions SET state = 'approved', source = ?, updated_at = ? WHERE id IN ({','.join('?' * len(ids))})"
+                                  " AND state = 'pending'", (OWNER, self.clock(), *ids))
+            self.db.commit()
+            return cur.rowcount
+
     def mark(self, ids: list[int], state: str, *, only_from: tuple[str, ...]) -> int:
         if not ids:
             return 0
@@ -176,6 +203,22 @@ class SuggestionStore:
         for r in self._all("SELECT state, COUNT(*) AS n FROM suggestions GROUP BY state"):
             out[r["state"]] = r["n"]
         return out
+
+
+def checked_list(raw: Any) -> list[Any]:
+    if raw is None:
+        return []
+    if not isinstance(raw, list) or len(raw) > MAX_ITEMS:
+        raise Invalid(f"phải là danh sách ≤ {MAX_ITEMS} mục")
+    return raw
+
+
+def bullets(body: str, section: str) -> list[str]:
+    """Các dòng của một mục, bỏ gạch đầu dòng và chú thích ẩn của mẫu."""
+    got: list[str] = []
+    edit_section(body, section, lambda s: got.append(s) or s)
+    text = re.sub(r"<!--.*?-->", "", got[0], flags=re.S) if got else ""
+    return [line.strip().removeprefix("- ").strip()[:MAX_VALUE * 2] for line in text.splitlines() if line.strip().strip("-")]
 
 
 def followed_keys(index: Index, table: AliasTable) -> set[str]:
@@ -238,7 +281,7 @@ def apply_items(text: str, items: list[sqlite3.Row]) -> str:
     for r in items:
         if r["kind"] == "birthday":
             cur = month_day(fm.get("birthday"))
-            if cur is None:
+            if cur is None or r["source"] == OWNER:
                 fm["birthday"] = r["day"]
                 fm_changed = True
             elif cur != month_day(r["day"]):
@@ -264,6 +307,7 @@ class Reviewer:
                  quiet_s: float = 1800.0, file_quiet_s: float = 300.0, clock: Callable[[], float] = time.time):
         self.vault, self.index, self.store, self.table = vault, index, store, table
         self.quiet_s, self.file_quiet_s, self.clock = quiet_s, file_quiet_s, clock
+        self._busy = threading.RLock()       # luồng nền và chủ bấm ở comm-radar cùng ghi
 
     def _quiet(self, path: Path, wait: float) -> bool:
         try:
@@ -299,9 +343,12 @@ class Reviewer:
 
     def _without_dossier(self, table: AliasTable, key: str, items: list[sqlite3.Row]) -> int:
         """Chưa có hồ sơ: ghi vào file danh bạ của người đó. Không có file (chủ đã xoá, lâu không liên lạc) thì lập hồ sơ mới cho
-        gợi ý chủ đã tick; ngày sinh tự ghi từ Zalo thì để chờ. Gợi ý về người TỪNG có hồ sơ (hồ sơ bị xoá, chưa đồng bộ): để chờ."""
-        items = [r for r in items if r["kind"] == "birthday" or r["source"] == FOLLOWED]
+        gợi ý chủ đã tick; ngày sinh tự ghi từ Zalo thì để chờ. Gợi ý về người TỪNG có hồ sơ (hồ sơ bị xoá, chưa đồng bộ): để chờ.
+        Chủ vừa nhập ở comm-radar mà file danh bạ chưa ai viết gì: lập hồ sơ luôn, directory.py tự dọn file danh bạ."""
+        items = [r for r in items if r["kind"] == "birthday" or r["source"] in (FOLLOWED, OWNER)]
         stub = self._stub(table, key) if items else None
+        if stub and any(r["source"] == OWNER for r in items) and untouched(stub[1]):
+            stub = None
         if stub:
             rel, text, raw = stub
             if not self._quiet(self.vault.machine_path(rel), self.quiet_s):
@@ -310,7 +357,7 @@ class Reviewer:
             if new != text and not self.vault.write_machine(rel, new, message="auto: ghi gợi ý vào danh bạ", expect=raw):
                 return 0
         else:
-            items = [r for r in items if r["source"] == FOLLOWED]
+            items = [r for r in items if r["source"] == OWNER] and items or [r for r in items if r["source"] == FOLLOWED]
             rel = self._new_path(table, key) if items else None
             if rel is None:
                 return 0
@@ -336,12 +383,15 @@ class Reviewer:
                 return None
         return None
 
-    def apply(self, table: AliasTable) -> int:
+    def apply(self, table: AliasTable, only: str | None = None) -> int:
+        """Ghi các gợi ý đã duyệt. only: chỉ của một người."""
         done = 0
         groups: dict[str, list[sqlite3.Row]] = defaultdict(list)
         for r in self.store.by_state("approved"):
             groups[table.current_key(r["person_key"])].append(r)
         for key, items in groups.items():
+            if only is not None and key != only:
+                continue
             rel = self._dossier(table, key)
             if rel is None:              # hồ sơ bị xoá / chưa đồng bộ: giữ "approved", hiện lại trong file duyệt
                 try:
@@ -350,7 +400,7 @@ class Reviewer:
                     log.warning("gợi ý hồ sơ: chưa ghi được cho một người chưa có hồ sơ (%s)", type(exc).__name__)
                 continue
             try:
-                if not self._quiet(self.vault.path(rel), self.quiet_s):
+                if not any(r["source"] == OWNER for r in items) and not self._quiet(self.vault.path(rel), self.quiet_s):
                     continue
                 _, version = self.vault.read(rel)
                 self.vault.edit(rel, lambda cur, items=items: apply_items(cur or "", items), expect_version=version,
@@ -364,6 +414,45 @@ class Reviewer:
         if done:
             self.index.refresh(force=True)
         return done
+
+    # ------------------------------------------------------------------ trang của khách ở comm-radar
+    def person(self, table: AliasTable, key: str) -> dict[str, Any]:
+        """Hồ sơ một người để chủ xem ở comm-radar: các ý đã ghi, gợi ý đang chờ, ý đã nhận mà chưa ghi được."""
+        self.index.refresh()
+        rel = self._dossier(table, key)
+        text = self.vault.read(rel)[0] if rel else (self._stub(table, key) or ("", ""))[1]
+        fm, body = split_frontmatter(text)
+        born = fm.get("birthday")
+        facts = [f"Ngày sinh: {born.strftime('%d/%m/%Y') if isinstance(born, date) else born}"] if month_day(born) else []
+        facts += [f"Kỷ niệm: {d[1]:02d}/{d[0]:02d} {what}".strip() for d, what in anniversaries(fm.get("anniversaries"))]
+        for section in SHOWN:
+            facts += bullets(body, section)
+        mine = [r for r in self.store.by_state("pending", "approved") if table.current_key(r["person_key"]) == key]
+        return {"note": rel or "", "facts": facts[:MAX_SHOWN], "pending": [{"id": r["id"], "text": _line(r)} for r in mine if r["state"] == "pending"],
+                "waiting": [_line(r) for r in mine if r["state"] == "approved"]}
+
+    def save_person(self, table: AliasTable, key: str, add: Any, accept_ids: Any, drop_ids: Any) -> dict[str, Any]:
+        """Điều chủ vừa nhập hay vừa bấm ở comm-radar, ghi ngay. Một mục sai thì không ghi mục nào."""
+        rows = []
+        for it in checked_list(add):
+            kind = str(it.get("kind") or "") if isinstance(it, dict) else ""
+            if kind not in KINDS:
+                raise Invalid("loại thông tin không đúng")
+            day, value = clean_day(it.get("date")) if kind in DATE_KINDS else "", clean_value(it.get("value"))
+            if kind != "birthday" and not value:
+                raise Invalid("giá trị trống")
+            rows.append((kind, value, day))
+        ok, no = ([i for i in checked_list(raw) if type(i) is int] for raw in (accept_ids, drop_ids))
+        with self._busy:
+            mine = {r["id"] for r in self.store.by_state("pending") if table.current_key(r["person_key"]) == key}
+            for row in rows:
+                self.store.owner_add(key, *row)
+            self.store.owner_accept([i for i in ok if i in mine])
+            self.store.mark([i for i in no if i in mine], "rejected", only_from=("pending",))
+            self.index.refresh()
+            applied = self.apply(table, key)
+            left = sum(table.current_key(r["person_key"]) == key for r in self.store.by_state("approved"))
+        return {"applied": applied, "waiting": left}
 
     def _name(self, table: AliasTable, key: str) -> str | None:
         """Tên để ghi vào file duyệt khi chưa có hồ sơ: liên kết tới file danh bạ nếu có, không thì tên thường gọi."""
@@ -407,6 +496,10 @@ class Reviewer:
         return "\n".join(lines).rstrip() + "\n"
 
     def run_once(self) -> dict[str, int]:
+        with self._busy:
+            return self._run_once()
+
+    def _run_once(self) -> dict[str, int]:
         table = self.table()
         self.index.refresh()
         text, raw = self.vault.read_machine(REVIEW)

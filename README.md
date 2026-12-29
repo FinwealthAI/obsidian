@@ -177,9 +177,12 @@ Thêm `"area": "care"` vào cả ba lời gọi thì là quy trình chăm sóc k
 
 LLM trên máy của comm-radar rút thông tin người từ tin nhắn nhưng KHÔNG lưu: đẩy sang đây (`mcp/obsidian_kb/suggest.py`).
 
-- `GET /internal/people` → `{"people": [mã người có hồ sơ]}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ và khách đang chăm sóc.
+- `GET /internal/people` → `{"people": [mã người có hồ sơ], "pending": {mã người: số gợi ý chờ chủ}}` (không tên) — comm-radar chỉ hỏi LLM về người có hồ sơ và khách đang chăm sóc.
 - `GET /internal/birthdays` → `{"today": [mã người có sinh nhật hôm nay], "known": [mã người đã ghi ngày sinh]}`: comm-radar soạn nháp chúc
   mừng và liệt kê khách còn thiếu ngày sinh. Không trả ngày, năm, tuổi hay tên.
+- `POST /internal/person-profile` `{"person_key"}` → `{"result": {note, facts, pending: [{id, text}], waiting}}`: hồ sơ một người để chủ xem ở trang
+  của khách bên comm-radar. `POST /internal/person-profile/save` `{"person_key", "add": [{kind, value, date}], "accept": [id], "drop": [id]}` →
+  `{"result": {applied, waiting}}`: điều chủ tự nhập hay vừa bấm nhận, ghi ngay không đợi 30 phút, chưa có hồ sơ thì lập luôn; một mục sai thì không ghi gì (422).
 - `POST /internal/person-suggestions` `{"items": [{person_key, kind, value, date}]}` (≤ 50) → `{"results": [new | seen |
   rejected | not_followed | invalid | full]}`. kind: birthday, anniversary, interest, family, work, preference, note,
   style; value một dòng ≤ 200 ký tự, không chuỗi phá Markdown (`[[`, `---`, `- [`…); date `YYYY-MM-DD` / `MM-DD`.

@@ -93,7 +93,7 @@ def _items(facts: list[dict], rep: Report) -> tuple[list[dict], list[dict], list
         except Invalid:
             rep.skipped_items += 1
             continue
-        {"confirmed": ok, "pending": pend, "rejected": rej}[state].append({"kind": kind, "value": value, "day": day})
+        {"confirmed": ok, "pending": pend, "rejected": rej}[state].append({"kind": kind, "value": value, "day": day, "source": "nhập"})
     return ok, pend, rej
 
 

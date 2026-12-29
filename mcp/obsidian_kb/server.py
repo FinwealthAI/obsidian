@@ -14,6 +14,7 @@ import json
 import logging
 import re
 import time
+from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import date, datetime
 from pathlib import Path
@@ -39,7 +40,7 @@ from .lessons import read as read_lessons
 from .lessons import save as save_lessons
 from .config import Settings
 from .dates import birthday_keys, upcoming
-from .index import Index, window
+from .index import PERSON_KEY_RE, Index, window
 from .masking import Masker
 from .people import SECTIONS as PEOPLE_SECTIONS
 from .people import append_line, edit_section
@@ -958,12 +959,13 @@ def create_app(ctx: Ctx):
         if (bad := internal_ok(request)) is not None:
             return bad
 
-        def keys() -> list[str]:
+        def keys() -> dict[str, Any]:
             table = ctx.aliases.cached_table()          # không gọi ngược comm-radar
             ctx.index.refresh()
-            return sorted(followed_keys(ctx.index, table))
+            return {"people": sorted(followed_keys(ctx.index, table)),        # pending: số gợi ý chờ chủ, theo mã người
+                    "pending": Counter(table.current_key(r["person_key"]) for r in ctx.store.by_state("pending"))}
         try:
-            return JSONResponse({"people": await anyio.to_thread.run_sync(keys)})
+            return JSONResponse(await anyio.to_thread.run_sync(keys))
         except AliasUnavailable:
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
 
@@ -999,6 +1001,28 @@ def create_app(ctx: Ctx):
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
         log.info("gợi ý hồ sơ nhận: %d mục (%d mới)", len(out), out.count("new"))
         return JSONResponse({"results": out})
+
+    async def person_profile(request):
+        """Trang của khách ở comm-radar: hồ sơ một người, gợi ý đang chờ. Kết quả là nội dung ghi chú nên không ghi nhật ký."""
+        return await person_page(request, lambda table, key, item: ctx.reviewer.person(table, key))
+
+    async def save_person_profile(request):
+        return await person_page(request, lambda table, key, item: ctx.reviewer.save_person(table, key, item.get("add"), item.get("accept"), item.get("drop")))
+
+    async def person_page(request, act):
+        if ctx.reviewer is None:
+            return JSONResponse({"error": "tắt"}, status_code=404)
+
+        def run(item):
+            table, raw = ctx.aliases.cached_table(), item.get("person_key") if isinstance(item, dict) else None
+            key = table.current_key(raw) if isinstance(raw, str) and PERSON_KEY_RE.match(raw) else ""
+            if not key or table.by_key(key) is None:
+                raise CareInvalid("không có người này trong bảng bí danh")
+            try:
+                return act(table, key, item)
+            except Invalid as exc:
+                raise CareInvalid(str(exc)) from None
+        return await care_write(request, "", run)
 
     async def draft_material(request):
         if (bad := internal_ok(request)) is not None:
@@ -1126,6 +1150,8 @@ def create_app(ctx: Ctx):
     main = Starlette(routes=[Route("/healthz", healthz), Route("/internal/people", people_keys, methods=["GET"]),
                              Route("/internal/birthdays", birthdays, methods=["GET"]),
                              Route("/internal/person-suggestions", person_suggestions, methods=["POST"]),
+                             Route("/internal/person-profile", person_profile, methods=["POST"]),
+                             Route("/internal/person-profile/save", save_person_profile, methods=["POST"]),
                              Route("/internal/process-questions", process_questions, methods=["POST"]),
                              Route("/internal/draft-context", draft_material, methods=["POST"]),
                              Route("/internal/procedures", find_procedures, methods=["POST"]),

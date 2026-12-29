@@ -177,10 +177,11 @@ def test_internal_api_auth_host_and_flow(people, store):
         assert client.get("/internal/people", headers={**h, "authorization": "Bearer sai"}).status_code == 401
         assert client.get("/internal/people", headers={**h, "authorization": "Bearer " + "r" * 32}).status_code == 401
         assert client.get("/internal/people", headers={**h, "host": "evil:8750"}).status_code == 421
-        assert client.get("/internal/people", headers=h).json() == {"people": [KEY_HUNG]}
+        assert client.get("/internal/people", headers=h).json() == {"people": [KEY_HUNG], "pending": {}}
         r = client.post("/internal/person-suggestions", headers=h,
                         json={"items": [{"person_key": KEY_HUNG, "kind": "preference", "value": "không ăn cay"}]})
         assert r.json() == {"results": ["new"]}
+        assert client.get("/internal/people", headers=h).json()["pending"] == {KEY_HUNG: 1}
         assert client.post("/internal/person-suggestions", headers=h, content=b"{").status_code == 400
         assert client.post("/internal/person-suggestions", headers=h, json={"items": "x"}).status_code == 422
         assert client.get("/healthz").json()["people"]["suggestions"]["pending"] == 1
@@ -341,3 +342,77 @@ def test_tick_for_something_already_in_the_directory_file_is_done(ctx, store, tm
     [stub] = (ctx.vault.root / "01-People/_Danh bạ").iterdir()
     stub.write_text(apply_items(stub.read_text(), store.by_state("approved")))
     assert Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR).run_once()["applied"] == 1
+
+
+# ------------------------------------------------------------------ chủ nhập, bấm nhận ở trang của khách bên comm-radar
+def _web(ctx, store, clock=lambda: FAR):
+    rv = Reviewer(ctx.vault, ctx.index, store, ctx.aliases.table, clock=clock)
+    s = dataclasses.replace(ctx.settings, internal_token="k" * 32, autolink_interval_s=0)
+    return rv, TestClient(create_app(Ctx(s, ctx.vault, ctx.index, ctx.aliases, None, store, rv)), base_url="http://127.0.0.1:8750")
+
+
+H = {"host": "127.0.0.1:8750", "authorization": "Bearer " + "k" * 32}
+
+
+def _save(client, key=KEY_LAN, **body):
+    return client.post("/internal/person-profile/save", headers=H, json={"person_key": key, **body})
+
+
+def _show(client, key=KEY_LAN):
+    return client.post("/internal/person-profile", headers=H, json={"person_key": key}).json()["result"]
+
+
+def test_owner_entry_makes_the_dossier_at_once(ctx, store):
+    _, web = _web(ctx, store)
+    with web as client:
+        assert _show(client) == {"note": "", "facts": [], "pending": [], "waiting": []}
+        got = _save(client, add=[{"kind": "family", "value": "hai con gái"}, {"kind": "birthday", "date": "1990-05-12"}, {"kind": "anniversary", "value": "ngày cưới", "date": "10-20"}])
+        assert got.json() == {"result": {"applied": 3, "waiting": 0}}
+        got = _show(client)
+        assert got["note"].startswith("01-People/") and got["facts"] == ["Ngày sinh: 12/05/1990", "Kỷ niệm: 20/10 ngày cưới", "Gia đình: hai con gái"]
+        # hồ sơ vừa sửa xong: chủ bấm thì vẫn ghi ngay, ngày sinh mới thay ngày cũ
+        assert _save(client, add=[{"kind": "birthday", "date": "1991-06-13"}, {"kind": "style", "value": "thích số liệu trước"}]).json()["result"] == {"applied": 2, "waiting": 0}
+        assert _show(client)["facts"] == ["Ngày sinh: 13/06/1991", "Kỷ niệm: 20/10 ngày cưới", "Gia đình: hai con gái", "thích số liệu trước"]
+        assert len(ctx.index.people_with_key()) == 1
+
+
+def test_owner_accepts_and_drops_suggestions_of_that_person_only(ctx, people, store):
+    _, web = _web(ctx, store)
+    accept(store, ctx.index, ctx.aliases.table(), [_follow(), _follow("work", "kế toán"), {"person_key": KEY_HUNG, "kind": "interest", "value": "tennis"}])
+    ids = {r["value"]: r["id"] for r in store.by_state("pending")}
+    with web as client:
+        assert [p["text"] for p in _show(client)["pending"]] == ["Sở thích: golf", "Công việc: kế toán"]
+        assert _save(client, accept=[ids["golf"], ids["tennis"]], drop=[ids["kế toán"], "x", True]).json()["result"] == {"applied": 1, "waiting": 0}
+        assert _show(client)["facts"] == ["Sở thích: golf"] and _show(client)["pending"] == []
+        assert store.counts() == {"pending": 1, "approved": 0, "applied": 1, "rejected": 1}        # của người khác thì còn nguyên
+        # ý đã bỏ mà chủ tự nhập lại: ghi
+        assert _save(client, add=[{"kind": "work", "value": "kế toán"}]).json()["result"]["applied"] == 1
+
+
+def test_owner_entry_replaces_an_untouched_directory_file_but_not_a_half_written_one(ctx, store, tmp_path):
+    d = Directory(ctx.vault, ctx.index, ctx.aliases.table, lambda: {KEY_LAN: "2026-12-20", KEY_HUNG: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    assert d.run_once().created == 2
+    stubs = {k: ctx.vault.root / f"01-People/_Danh bạ/{stem}.md" for k, stem in d.stems().items()}
+    stubs[KEY_HUNG].write_text(stubs[KEY_HUNG].read_text().replace("## Ghi chú\n", "## Ghi chú\n\n- chủ đang viết\n"))
+    now = max(p.stat().st_ctime for p in stubs.values()) + 60
+    rv, web = _web(ctx, store, clock=lambda: now)
+    with web as client:
+        assert _save(client, add=[{"kind": "interest", "value": "golf"}]).json()["result"] == {"applied": 1, "waiting": 0}
+        assert _save(client, KEY_HUNG, add=[{"kind": "interest", "value": "cờ"}]).json()["result"] == {"applied": 0, "waiting": 1}
+        assert _show(client, KEY_HUNG)["waiting"] == ["Sở thích: cờ"] and "chủ đang viết" in _show(client, KEY_HUNG)["facts"]
+    # chủ viết xong: file danh bạ thành hồ sơ, điều đang chờ được ghi nốt
+    got = d.run_once()
+    assert (got.removed, got.promoted) == (1, 1) and not any(p.exists() for p in stubs.values())
+    ctx.index.refresh(force=True)
+    assert rv.run_once()["applied"] == 1 and {"Sở thích: cờ", "chủ đang viết"} <= set(rv.person(ctx.aliases.table(), KEY_HUNG)["facts"])
+
+
+def test_profile_api_refuses_bad_input_whole(ctx, store):
+    _, web = _web(ctx, store)
+    with web as client:
+        for body in ({"add": [{"kind": "interest", "value": "golf"}, {"kind": "hack", "value": "x"}]}, {"add": [{"kind": "family", "value": "[[Bẫy]]"}]},
+                     {"add": [{"kind": "birthday", "date": "31-31"}]}, {"add": [{"kind": "note", "value": " "}]}, {"add": "x"}, {"accept": "x"}):
+            assert _save(client, **body).status_code == 422
+        assert _save(client, "ng-ffffffffffff").status_code == 422 and _save(client, "../x").status_code == 422
+        assert client.post("/internal/person-profile", headers={**H, "authorization": "Bearer sai"}, json={"person_key": KEY_LAN}).status_code == 401
+    assert not any(store.counts().values()) and not ctx.index.people_with_key()
