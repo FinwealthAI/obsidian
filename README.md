@@ -124,12 +124,25 @@ Hồ sơ do agent tạo (`update_person_note`) đặt tên theo tên thường g
 
 - `style`: ghi chú `04-Me/Phong cách chat.md` (cách nói chuyện, xưng hô, từ hay dùng). Không đọc ghi chú khác
   trong `04-Me`.
-- `history`: mục Lịch sử hợp tác, Hoạt động trong hồ sơ người đó. Thông tin cá nhân, điểm mạnh / yếu, phong cách, chiến
-  lược quan hệ, ghi chú riêng KHÔNG ra.
+- `history`: mục Lịch sử hợp tác, Hoạt động trong hồ sơ người đó.
+- `about`: nhận xét riêng về người đó (Chân dung, Phong cách làm việc, Điểm mạnh / điểm yếu, Chiến lược quan hệ, Thông tin cá nhân, Ghi chú;
+  chủ cho dùng 29/12/2026), tối đa 4.000 ký tự. Để riêng một ô vì comm-radar chỉ được dùng để chọn cách viết, không được để người nhận biết.
 - `meetings`: Nội dung chính, Quyết định, Việc phát sinh của tối đa 4 biên bản mà người đó có trong `attendees`.
 
 Người được trả lời ghi là "người này"; người khác vẫn là bí danh, nháp có bí danh thì comm-radar bỏ. Tổng lịch sử + biên bản
 tối đa 8.000 ký tự, mới nhất trước.
+
+### Chân dung khách
+
+LLM trên máy của comm-radar đọc chat của khách đang chăm sóc rồi mô tả họ là người thế nào. Máy (`mcp/obsidian_kb/portraits.py`) ghi thẳng vào mục
+"Chân dung" đầu hồ sơ 01-People, không chờ duyệt; chưa có hồ sơ thì lập. Cùng token:
+
+- `POST /internal/portrait/read` `{"person_key"}` → `{"result": {"machine": [{head, text, days}], "owner": [dòng của chủ], "dropped": [dòng chủ đã xoá], "day"}}`.
+- `POST /internal/portrait` `{"person_key", "day", "lines": [{head, text, days}]}` (≤ 16) → `saved` | `same`; hồ sơ sửa chưa quá 30 phút → 503, gửi lại sau.
+  `days` = số ngày thấy điều đó, dưới 3 thì dòng ghi thêm "chưa chắc"; 0 = số do máy đếm.
+
+Máy chỉ thay dòng còn y nguyên như nó đã viết. Chủ sửa hay viết thêm dòng nào thì dòng đó thành của chủ; dòng chủ xoá thì không viết lại. Các dòng máy từng viết được nhớ trong
+`KB_DATA_DIR/suggestions.sqlite` (bảng `portraits`).
 
 ### Bản tổng hợp chăm sóc khách mỗi tuần
 

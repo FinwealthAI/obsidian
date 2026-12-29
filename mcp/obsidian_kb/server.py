@@ -35,7 +35,7 @@ from .gaps import Invalid as GapInvalid
 from .gaps import accept as accept_questions
 from .care import Invalid as CareInvalid
 from .care import save as save_care
-from . import guides, procedures, rules
+from . import guides, portraits, procedures, rules
 from .lessons import read as read_lessons
 from .lessons import save as save_lessons
 from .config import Settings
@@ -549,9 +549,11 @@ ME_QUIET_S = 60
 # ---------------------------------------------------------------- soạn nháp trả lời (comm-radar, POST /internal/draft-context)
 STYLE_NOTE = "04-Me/Phong cách chat.md"      # ghi chú DUY NHẤT trong 04-Me được dùng để soạn nháp
 STYLE_LIMIT = 6000
-# Chỉ hai mục kể việc đã làm cùng nhau. KHÔNG lấy "Điểm mạnh / điểm yếu", "Chiến lược quan hệ", "Phong cách làm việc",
-# "Thông tin cá nhân", "Ghi chú": nhận xét riêng của chủ về người đó không được lọt vào tin gửi cho chính họ.
+# Hai mục kể việc đã làm cùng nhau: nháp được nhắc lại.
 DRAFT_SECTIONS = ("Lịch sử hợp tác", "Hoạt động")
+# Nhận xét riêng của chủ về người đó (chủ cho dùng 29/12/2026): để RIÊNG ở "about", bên soạn chỉ được dùng để chọn cách viết, không được để người nhận biết.
+ABOUT_SECTIONS = (portraits.SECTION, "Phong cách làm việc", "Điểm mạnh / điểm yếu", "Chiến lược quan hệ", "Thông tin cá nhân", "Ghi chú")
+ABOUT_PART, ABOUT_TOTAL = 1500, 4000
 DRAFT_MEETING_SECTIONS = ("Nội dung chính", "Quyết định", "Việc phát sinh")
 DRAFT_MEETINGS = 4
 DRAFT_PART = 2500
@@ -588,9 +590,22 @@ def _sections(text: str, names: tuple[str, ...]) -> str:
     return "\n\n".join(parts)
 
 
+def _about(ctx: Ctx, m: Masker, key: str) -> str:
+    """Nhận xét riêng về một người, mỗi mục một đoạn, mục đứng trước trong ABOUT_SECTIONS được ưu tiên chỗ."""
+    parts: list[str] = []
+    for r in _person_rows(ctx, m, key):
+        for name in ABOUT_SECTIONS:
+            text = _note_sections(ctx, m, r["path"], (name,))
+            text = "\n".join(x for x in text.split("\n") if x.strip().strip("-") and not portraits.is_stamp(x))
+            text = text if len(text) <= ABOUT_PART else text[:ABOUT_PART].rsplit("\n", 1)[0]
+            if "\n" in text and sum(map(len, parts)) + len(text) <= ABOUT_TOTAL:
+                parts.append(text)
+    return "\n\n".join(parts)
+
+
 def draft_context(ctx: Ctx, person_key: str, subject: str = "") -> dict[str, Any]:
     """Tư liệu để model TRÊN MÁY của comm-radar soạn nháp trả lời một người: phong cách chat của chủ (một ghi chú cố
-    định) + lịch sử làm việc với đúng người đó + bài học soạn tin (lessons.py) của người đó và của chủ đề `subject`. Đã che
+    định) + lịch sử làm việc với đúng người đó + nhận xét riêng về người đó ("about") + bài học soạn tin (lessons.py) của người đó và của chủ đề `subject`. Đã che
     tên; người được trả lời ghi là "người này". Hai danh sách bài học là None khi không đọc được (khác với rỗng: chủ đã xoá hết)."""
     m = Masker(ctx.aliases.cached_table())          # không gọi ngược comm-radar (bên đó đang chờ câu trả lời này)
     try:
@@ -598,7 +613,7 @@ def draft_context(ctx: Ctx, person_key: str, subject: str = "") -> dict[str, Any
     except VaultError:
         style = ""
     lines = [x for x in style.splitlines() if x.strip() and not x.startswith("# ")]
-    out: dict[str, Any] = {"style": _clip("\n".join(lines), STYLE_LIMIT), "history": "", "meetings": [], "lessons": None,
+    out: dict[str, Any] = {"style": _clip("\n".join(lines), STYLE_LIMIT), "history": "", "about": "", "meetings": [], "lessons": None,
                            "subject_lessons": None if (told := read_lessons(ctx.vault, m.table, subject=subject)) is None else [m.mask(x) for x in told]}
     e = m.table.by_key(person_key) if person_key else None
     if e is None:
@@ -613,6 +628,7 @@ def draft_context(ctx: Ctx, person_key: str, subject: str = "") -> dict[str, Any
 
     history = [_note_sections(ctx, m, r["path"], DRAFT_SECTIONS) for r in _person_rows(ctx, m, e.key)]
     out["history"] = mine(_newest("\n\n".join(h for h in history if h), DRAFT_TOTAL))
+    out["about"] = mine(_about(ctx, m, e.key))
     if (told := read_lessons(ctx.vault, m.table, key=e.key)) is not None:
         out["lessons"] = [mine(m.mask(x)) for x in told]
     left = DRAFT_TOTAL - len(out["history"])
@@ -1009,7 +1025,14 @@ def create_app(ctx: Ctx):
     async def save_person_profile(request):
         return await person_page(request, lambda table, key, item: ctx.reviewer.save_person(table, key, item.get("add"), item.get("accept"), item.get("drop")))
 
-    async def person_page(request, act):
+    async def portrait(request):
+        """LLM trên máy của comm-radar viết chân dung một khách đang chăm sóc."""
+        return await person_page(request, lambda table, key, item: ctx.reviewer.save_portrait(table, key, item), "chân dung")
+
+    async def read_portrait(request):
+        return await person_page(request, lambda table, key, item: ctx.reviewer.read_portrait(table, key))
+
+    async def person_page(request, act, what=""):
         if ctx.reviewer is None:
             return JSONResponse({"error": "tắt"}, status_code=404)
 
@@ -1022,7 +1045,7 @@ def create_app(ctx: Ctx):
                 return act(table, key, item)
             except Invalid as exc:
                 raise CareInvalid(str(exc)) from None
-        return await care_write(request, "", run)
+        return await care_write(request, what, run)
 
     async def draft_material(request):
         if (bad := internal_ok(request)) is not None:
@@ -1041,7 +1064,7 @@ def create_app(ctx: Ctx):
             return JSONResponse({"error": "chưa có bảng bí danh"}, status_code=503)
         except VaultError:
             return JSONResponse({"error": "không đọc được ghi chú"}, status_code=503)
-        log.info("tư liệu soạn nháp: phong cách=%s, lịch sử=%s, %d biên bản, %d lưu ý", bool(out["style"]), bool(out["history"]),
+        log.info("tư liệu soạn nháp: phong cách=%s, lịch sử=%s, nhận xét=%s, %d biên bản, %d lưu ý", bool(out["style"]), bool(out["history"]), bool(out["about"]),
                  len(out["meetings"]), len(out["lessons"] or []) + len(out["subject_lessons"] or []))
         return JSONResponse(out)
 
@@ -1152,6 +1175,8 @@ def create_app(ctx: Ctx):
                              Route("/internal/person-suggestions", person_suggestions, methods=["POST"]),
                              Route("/internal/person-profile", person_profile, methods=["POST"]),
                              Route("/internal/person-profile/save", save_person_profile, methods=["POST"]),
+                             Route("/internal/portrait", portrait, methods=["POST"]),
+                             Route("/internal/portrait/read", read_portrait, methods=["POST"]),
                              Route("/internal/process-questions", process_questions, methods=["POST"]),
                              Route("/internal/draft-context", draft_material, methods=["POST"]),
                              Route("/internal/procedures", find_procedures, methods=["POST"]),

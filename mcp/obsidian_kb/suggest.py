@@ -17,6 +17,7 @@ Obsidian là nơi DUY NHẤT lưu thông tin cá nhân người; comm-radar khô
 4. Trang của khách ở comm-radar (chủ chọn 29/12/2026): `POST /internal/person-profile` đọc hồ sơ một người và gợi ý đang chờ,
    `POST /internal/person-profile/save` nhận điều chủ tự nhập (`owner`), gợi ý chủ bấm nhận hay bỏ. Chủ vừa bấm nên ghi ngay, không đợi
    đứng yên; chưa có hồ sơ thì lập luôn. comm-radar chỉ hiện, không lưu.
+5. Mục "Chân dung" của khách đang chăm sóc: máy viết thẳng, không chờ duyệt (portraits.py giữ luật dòng nào của ai).
 Log chỉ ghi số đếm.
 """
 
@@ -36,6 +37,7 @@ from pathlib import Path
 from datetime import date
 from typing import Any
 
+from . import portraits
 from .aliases import AliasTable
 from .dates import anniversaries, month_day
 from .directory import untouched
@@ -308,6 +310,7 @@ class Reviewer:
         self.vault, self.index, self.store, self.table = vault, index, store, table
         self.quiet_s, self.file_quiet_s, self.clock = quiet_s, file_quiet_s, clock
         self._busy = threading.RLock()       # luồng nền và chủ bấm ở comm-radar cùng ghi
+        self.portraits = portraits.Portraits(store)
 
     def _quiet(self, path: Path, wait: float) -> bool:
         try:
@@ -428,8 +431,66 @@ class Reviewer:
         for section in SHOWN:
             facts += bullets(body, section)
         mine = [r for r in self.store.by_state("pending", "approved") if table.current_key(r["person_key"]) == key]
-        return {"note": rel or "", "facts": facts[:MAX_SHOWN], "pending": [{"id": r["id"], "text": _line(r)} for r in mine if r["state"] == "pending"],
+        return {"note": rel or "", "facts": facts[:MAX_SHOWN], "portrait": {"lines": [portraits.bare(x) for x in portraits.split(body)[1] or []], "day": self.portraits.load(table, key)["day"]},
+                "pending": [{"id": r["id"], "text": _line(r)} for r in mine if r["state"] == "pending"],
                 "waiting": [_line(r) for r in mine if r["state"] == "approved"]}
+
+    def read_portrait(self, table: AliasTable, key: str) -> dict[str, Any]:
+        """Chân dung đang có, tách dòng của máy, dòng của chủ và dòng chủ đã xoá."""
+        self.index.refresh()
+        rel, known = self._dossier(table, key), self.portraits.load(table, key)
+        text = self.vault.read(rel)[0] if rel else (self._stub(table, key) or ("", ""))[1]
+        return {**portraits.compare(known, split_frontmatter(text)[1]), "day": known["day"]}
+
+    def save_portrait(self, table: AliasTable, key: str, raw: Any) -> str:
+        """Viết lại mục Chân dung. Hồ sơ chủ đang sửa thì ném VaultError, comm-radar gửi lại sau; chưa có hồ sơ thì lập."""
+        item = portraits.parse(raw)
+        with self._busy:
+            self.index.refresh(force=True)
+            known, state = self.portraits.load(table, key), {}
+
+            def change(text: str | None) -> str:
+                m = FRONTMATTER_RE.match(text or "")
+                body = split_frontmatter(text or "")[1]
+                if m and len(body) == len(text or ""):
+                    raise VaultError("frontmatter YAML lỗi: sửa trên Obsidian")
+                state.update(portraits.compare(known, body))
+                state["lines"] = [r for r in item["lines"] if portraits.plain(portraits.shown(r)) not in state["dropped"]]
+                return (text or "")[:m.end() if m else 0] + portraits.edit(body, known, state["lines"], item["day"])
+
+            def remember() -> None:
+                # ghi trước khi sửa tệp: sửa xong mà chưa kịp nhớ thì lần sau máy tưởng dòng của mình là của chủ
+                self.portraits.save(key, state["lines"], [*known["written"], *(portraits.bare(portraits.shown(r)) for r in state["lines"])], state["dropped"], item["day"])
+
+            rel, stub = self._dossier(table, key), None
+            if rel is None and (stub := self._stub(table, key)) and untouched(stub[1]):
+                stub = None                                  # file danh bạ chưa ai viết gì: lập hồ sơ, directory.py tự dọn file đó
+            if rel or stub:
+                path = self.vault.path(rel) if rel else self.vault.machine_path(stub[0])
+                old, version = self.vault.read(rel) if rel else (stub[1], "")
+                new = change(old)
+                if new == old:
+                    return "same"
+                if not self._quiet(path, self.quiet_s):
+                    raise VaultError("hồ sơ đang được sửa, thử lại sau")
+                remember()
+                try:
+                    if rel:
+                        self.vault.edit(rel, lambda _cur: new, expect_version=version, require_version=True, message="auto: chân dung")
+                    elif not self.vault.write_machine(stub[0], new, message="auto: chân dung", expect=stub[2]):
+                        raise VaultError("file danh bạ vừa đổi, thử lại sau")
+                except VaultError:
+                    self.portraits.save(key, known["lines"], known["written"], known["dropped"], known["day"])
+                    raise
+            else:
+                rel = self._new_path(table, key)
+                if rel is None:
+                    raise VaultError("chưa lập được hồ sơ cho người này")
+                text = change(join_frontmatter(*new_dossier(key, table.by_key(key).label, [], item["day"])))
+                remember()
+                self.vault.edit(rel, lambda _cur: text, create_only=True, message="auto: lập hồ sơ, chân dung")
+            self.index.refresh(force=True)
+        return "saved"
 
     def save_person(self, table: AliasTable, key: str, add: Any, accept_ids: Any, drop_ids: Any) -> dict[str, Any]:
         """Điều chủ vừa nhập hay vừa bấm ở comm-radar, ghi ngay. Một mục sai thì không ghi mục nào."""

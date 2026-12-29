@@ -365,7 +365,7 @@ def _show(client, key=KEY_LAN):
 def test_owner_entry_makes_the_dossier_at_once(ctx, store):
     _, web = _web(ctx, store)
     with web as client:
-        assert _show(client) == {"note": "", "facts": [], "pending": [], "waiting": []}
+        assert _show(client) == {"note": "", "facts": [], "portrait": {"lines": [], "day": ""}, "pending": [], "waiting": []}
         got = _save(client, add=[{"kind": "family", "value": "hai con gái"}, {"kind": "birthday", "date": "1990-05-12"}, {"kind": "anniversary", "value": "ngày cưới", "date": "10-20"}])
         assert got.json() == {"result": {"applied": 3, "waiting": 0}}
         got = _show(client)

@@ -7,7 +7,7 @@ import dataclasses
 from starlette.testclient import TestClient
 
 from obsidian_kb.gaps import GapStore
-from obsidian_kb.server import DRAFT_TOTAL, STYLE_NOTE, Ctx, create_app, draft_context
+from obsidian_kb.server import ABOUT_TOTAL, DRAFT_TOTAL, STYLE_NOTE, Ctx, create_app, draft_context
 from obsidian_kb.vault import VaultError
 
 from .conftest import KEY_HUNG, KEY_LAN, KEY_OLD
@@ -43,13 +43,16 @@ def test_only_style_note_and_shared_history(ctx):
     assert "NG-LANBB" in out["history"]                         # người thứ ba vẫn là bí danh → bên soạn chặn được
     assert out["meetings"] == [{"title": out["meetings"][0]["title"], "text": "Quyết định:\n- Xem lại vào quý sau"}]
     assert "người này" in out["meetings"][0]["title"]
-    # nhận xét riêng, 04-Me khác, biên bản người đó không dự, phần Bối cảnh: không bao giờ ra
+    # nhận xét riêng chỉ nằm ở "about"; 04-Me khác, biên bản người đó không dự, phần Bối cảnh: không bao giờ ra
+    about = out.pop("about")
     assert "BIMAT" not in str(out) and "Hùng" not in str(out) and "Lan" not in str(out).replace("NG-LANBB", "")
+    assert about == ("Điểm mạnh / điểm yếu:\n- BIMAT hay nóng vội\n\nChiến lược quan hệ:\n- BIMAT giữ khoảng cách\n\n"
+                     "Thông tin cá nhân:\n- BIMAT gia đình\n\nGhi chú:\n- BIMAT nợ tiền")
 
 
 def test_unknown_person_and_missing_style(ctx):
     (ctx.vault.root / STYLE_NOTE).unlink(missing_ok=True)
-    empty = {"style": "", "history": "", "meetings": [], "lessons": [], "subject_lessons": []}
+    empty = {"style": "", "history": "", "about": "", "meetings": [], "lessons": [], "subject_lessons": []}
     unknown = {**empty, "lessons": None}                 # không biết là ai: khác với "chủ đã xoá hết lưu ý"
     assert draft_context(ctx, KEY_LAN) == empty and draft_context(ctx, "ng-khongco") == unknown and draft_context(ctx, "") == unknown
 
@@ -99,3 +102,11 @@ def test_total_length_is_capped(ctx):
                + "".join(f"## {name}\n\n" + "- ý dài\n" * 400 for name in ("Nội dung chính", "Quyết định")))
     out = draft_context(ctx, KEY_HUNG)
     assert out["meetings"] and len(out["history"]) + sum(len(x["text"]) for x in out["meetings"]) <= DRAFT_TOTAL
+
+
+def test_about_is_capped_whole_lines_portrait_first(ctx):
+    _write(ctx, "01-People/anh Hùng Mẫu.md", f"---\nperson_key: {KEY_HUNG}\n---\n# x\n\n## Chân dung\n\n<!-- máy viết -->\n\n- **Cách quyết định**: anh Hùng Mẫu hay hỏi chị Lan trước\n\n"
+           "*Máy cập nhật 29/12/2026*\n\n## Ghi chú\n\n" + "- ý dài của chủ\n" * 200)
+    about = draft_context(ctx, KEY_HUNG)["about"]
+    assert about.startswith("Chân dung:\n- **Cách quyết định**: người này hay hỏi NG-LANBB trước\n\nGhi chú:\n")
+    assert len(about) <= ABOUT_TOTAL and about.endswith("- ý dài của chủ") and "Máy cập nhật" not in about and "máy viết" not in about
