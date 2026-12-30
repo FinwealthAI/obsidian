@@ -5,11 +5,11 @@
      central-brain chỉ biết NG-…, không bao giờ thấy ng-….
   2. wikilink `[[đích|nhãn]]` → chữ của nhãn (hoặc đích) đã che.
   3. email, SĐT trong bảng → bí danh; email, SĐT còn lại → [EMAIL] / [SĐT].
-  4. tên trong bảng (names, display, tên dài trước) → bí danh. Tên KHÔNG có trong bảng đi nguyên văn (quyết định của chủ,
-     cùng quy tắc chung của 4 dự án). Tên từ 3 chữ: so không dấu, nên gõ sai dấu vẫn nhận ra.
+  4. tên trong bảng (names, display) → bí danh, theo MỘT luật chung ở name_rule.py (bản chép y hệt của comm-radar): chữ thường
+     "tài liệu", "ngoài" không bị coi là tên. Tên KHÔNG có trong bảng đi nguyên văn (quyết định của chủ).
   5. số giấy tờ, số tài khoản (kể cả đứng trống không, mã tài khoản chứng khoán), số thẻ, ngày sinh → nhãn.
   6. địa chỉ nhà → nhãn, trừ quy trình ở 03-Policies (mask(…, address=False)): địa chỉ ở đó là nơi làm thủ tục.
-Ghi (unmask): mã hiện tại và bí danh cũ → tên thường gọi; người đã có hồ sơ trong 01-People → `[[tên-file|Tên]]`.
+Ghi (unmask): mã hiện tại và bí danh cũ (đúng hoa thường, trừ mã NG-…) → tên thường gọi; người đã có hồ sơ trong 01-People → `[[tên-file|Tên]]`.
 """
 
 from __future__ import annotations
@@ -19,6 +19,7 @@ import unicodedata
 from collections.abc import Callable
 
 from .aliases import AliasTable
+from .name_rule import NameRule, starts_word_phrase
 
 KEY_RE = re.compile(r"\bng-[0-9a-f]{12}\b")
 LINK_RE = re.compile(r"\[\[([^\]\|\n]+)(?:\|([^\]\n]+))?\]\]")
@@ -82,29 +83,18 @@ def _fold_key(key: str) -> str:
     return re.sub(r"[^a-z0-9]+", "_", k.replace("đ", "d")).strip("_")
 
 
-def _flat(text: str) -> str:
-    """Bỏ dấu, chữ thường, GIỮ NGUYÊN độ dài để vị trí khớp dùng được trên chữ gốc."""
-    out = []
-    for c in text:
-        low = unicodedata.normalize("NFD", c)[0].lower()
-        out.append("d" if low == "đ" else low if len(low) == 1 else c)
-    return "".join(out)
-
-
 def nfc(text: str) -> str:
     return unicodedata.normalize("NFC", text or "")
 
 
-def _alternation(items: list[str]) -> re.Pattern | None:
-    items = sorted({i for i in items if i}, key=len, reverse=True)
-    if not items:
-        return None
-    return re.compile(_B + "(" + "|".join(re.escape(i) for i in items) + ")" + _E, re.IGNORECASE)
+def _code(alias: str) -> bool:
+    """Mã máy sinh (NG-7K2QD): gõ thường vẫn là mã. Bí danh cũ do chủ đặt ("Thanh") thì phải đúng hoa thường."""
+    return "-" in alias
 
 
-def _strip_marks(s: str) -> str:
-    out = "".join(c for c in unicodedata.normalize("NFD", s) if not unicodedata.combining(c))
-    return unicodedata.normalize("NFC", out.replace("đ", "d").replace("Đ", "D"))
+def _usable(alias: str) -> bool:
+    """Bí danh cũ một ký tự hay toàn chữ thường không đủ để biết là đang nói về ai (cùng điều kiện với alias-guard của central-brain)."""
+    return len(alias) >= 2 and not alias.islower()
 
 
 def _digits(s: str) -> str:
@@ -120,37 +110,22 @@ class Masker:
             for n in (*e.names, e.display):
                 if n and len(n) >= 2:
                     names.setdefault(n.lower(), e.alias)
-                    plain = _strip_marks(n)
-                    if plain != n and len(plain.split()) >= 2:      # "Tran Van Hung" gõ không dấu; tên một chữ thì không
-                        names.setdefault(plain.lower(), e.alias)
         self._names = names
-        self._flat_names = {" ".join(_flat(nfc(n)).split()): a for n, a in names.items() if len(n.split()) >= 3}
-        flat = "|".join(r"\s+".join(map(re.escape, n.split())) for n in sorted(self._flat_names, key=len, reverse=True))
-        self._flat_re = re.compile(f"{_B}(?:{flat}){_E}") if flat else None
-        self._name_re = _alternation(list(names))
+        self._rule = NameRule((e.alias, [n for n in (*e.names, e.display) if n], e.previous_aliases) for e in table.entries)
         self._emails = {m.lower(): e.alias for e in table.entries for m in e.emails}
         self._phones = {_digits(p): e.alias for e in table.entries for p in e.phones if len(_digits(p)) >= 9}
-        aliases: dict[str, str] = {}
+        aliases: dict[str, str] = {e.alias.lower(): e.alias for e in table.entries}
         for e in table.entries:
-            for a in (e.alias, *e.previous_aliases):
-                aliases.setdefault(a.lower(), e.alias)
+            for a in filter(_usable, e.previous_aliases):
+                aliases.setdefault(a.lower() if _code(a) else a, e.alias)
         self._aliases = aliases
-        self._alias_re = _alternation(list(aliases))
+        alts = [(f"(?i:{re.escape(a)})" if a.lower() == a or _code(a) else re.escape(a)) for a in sorted(aliases, key=len, reverse=True)]
+        self._alias_re = re.compile(f"{_B}({'|'.join(alts)}){_E}") if alts else None
 
     # ------------------------------------------------------------------ đọc
     def _key(self, key: str) -> str:
         e = self.table.by_key(key)
         return e.alias if e else "[mã người]"
-
-    def _wrong_marks(self, t: str) -> str:
-        """Tên từ 3 chữ gõ sai dấu ("Trần Vân Hùng")."""
-        if self._flat_re is None:
-            return t
-        out, last = [], 0
-        for m in self._flat_re.finditer(_flat(t)):
-            out += [t[last:m.start()], self._flat_names[" ".join(m.group(0).split())]]
-            last = m.end()
-        return "".join(out) + t[last:]
 
     def mask(self, text: str | None, *, address: bool = True) -> str:
         if not text:
@@ -165,9 +140,7 @@ class Masker:
         t = STOCK_ACCOUNT_RE.sub("[SỐ TÀI KHOẢN]", t)
         t = CARD_RE.sub(lambda m: m.group(0) if _YEARS.fullmatch(m.group(0)) else "[SỐ THẺ]", t)
         t = PHONE_RE.sub(lambda m: self._phones.get(_digits(m.group(0)), "[SĐT]"), t)
-        t = self._wrong_marks(t)
-        if self._name_re:
-            t = self._name_re.sub(lambda m: self._names[m.group(0).lower()], t)
+        t = self._rule.sub(t)
         t = DOB_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[NGÀY SINH]", t)
         t = BORN_RE.sub(lambda m: f"{m.group(1)}[NGÀY SINH]", t)
         t = ID12_RE.sub("[SỐ GIẤY TỜ]", t)
@@ -224,11 +197,14 @@ class Masker:
         if not text or not self._alias_re:
             return nfc(text or "")
 
+        text = nfc(text)
+
         def sub(m: re.Match) -> str:
-            e = self.table.by_alias(self._aliases[m.group(0).lower()])
-            if e is None:
+            code = self._aliases.get(m.group(0)) or self._aliases.get(m.group(0).lower())
+            e = self.table.by_alias(code) if code else None
+            if e is None or " " not in m.group(0) and starts_word_phrase(text, m.start(), m.end()):      # bí danh cũ "Thanh" trong "Thanh toán"
                 return m.group(0)
             stem = link_for(e.key) if (link_for and e.key) else None
             return f"[[{stem}|{e.label}]]" if stem else e.label
 
-        return self._alias_re.sub(sub, nfc(text))
+        return self._alias_re.sub(sub, text)

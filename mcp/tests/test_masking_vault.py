@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import unicodedata
+from pathlib import Path
 
 import pytest
 
+from obsidian_kb import name_rule
 from obsidian_kb.aliases import AliasTable, AliasUnavailable, SharedAliases
 from obsidian_kb.index import fold
 from obsidian_kb.masking import Masker
@@ -244,3 +247,22 @@ def test_backup_status(tmp_path):
     assert st["age_h"] == 2.0 and st["remote"] is True and st["remote_age_h"] is not None
     (bk / ".obsidian-kb-status.json").write_text("{hỏng")
     assert backup_status(bk, now)["remote"] is False
+
+
+def test_one_name_rule_shared_with_the_other_projects():
+    """Cùng ca kiểm với comm-radar và central-brain (alias_cases.json); name_rule.py là bản chép y hệt của comm-radar."""
+    shared = json.loads((Path(__file__).parent / "alias_cases.json").read_text(encoding="utf-8"))
+    m = Masker(AliasTable.parse({"entries": shared["entries"]}))
+    for raw, expected in shared["cases"]:
+        assert m.mask(raw) == expected
+    assert name_rule.WORD_PHRASES == set(shared["word_phrases"]) and name_rule.PLAIN_PHRASES == set(shared["plain_phrases"])
+    assert name_rule.COMMON_WORDS == set(shared["common_words"])
+
+
+def test_everyday_words_are_not_people():
+    m = Masker(AliasTable.parse({"entries": [
+        {"alias": "NG-TAIIA", "names": ["Tài"]}, {"alias": "NG-NGOAI", "names": ["Ông Ngoại"]}, {"alias": "NG-THANH", "names": ["Lê Thị Tư"], "display": "Cô Tư", "previous_aliases": ["Thanh", "tư", "KH-T1"]}]}))
+    assert m.mask("Tài liệu nằm ngoài tủ, tài khoản ngoại tệ") == "Tài liệu nằm ngoài tủ, tài khoản ngoại tệ"
+    assert m.mask("Tài gửi rồi, anh tài và ông ngoại đã nhận") == "NG-TAIIA gửi rồi, anh NG-TAIIA và NG-NGOAI đã nhận"
+    # ghi vào vault: bí danh cũ trùng chữ thường không được biến chữ thường thành tên người
+    assert m.unmask("Thanh toán tư vấn, thanh lý, Thanh đã nhận, ng-thanh và kh-t1") == "Thanh toán tư vấn, thanh lý, Cô Tư đã nhận, Cô Tư và Cô Tư"

@@ -97,7 +97,8 @@ Lệnh tay: `deploy/auto-deploy.sh status | dry-run | retry | pause | resume`. K
 
 - **Che tên khi đọc**: mã người `ng-…` → mã bí danh `NG-…` (central-brain không bao giờ thấy `ng-…`); tên, SĐT, email
   trong bảng → bí danh; SĐT/email khác, số giấy tờ 12 số, số tài khoản và ngày sinh sau từ khoá → nhãn. Tên KHÔNG có
-  trong bảng đi nguyên văn (như quy tắc chung). Chưa từng tải được bảng bí danh (không có bản sao) → không trả nội dung.
+  trong bảng đi nguyên văn. Chữ thường trùng tên ("tài liệu", "ngoài") không bị che; luật tên ở `mcp/obsidian_kb/name_rule.py`,
+  bản chép y hệt của comm-radar (đổi thì đổi cả hai, kèm `alias_cases.json`). Chưa từng tải được bảng bí danh (không có bản sao) → không trả nội dung.
 - **Ghi**: bí danh (cả bí danh cũ) → tên thường gọi; người có hồ sơ 01-People → `[[tên-file|Tên]]`. Gộp người ở
   comm-radar (`moved`): mã cũ vẫn tìm ra hồ sơ. Mỗi lần ghi giữ `vault.lock`, ghi nguyên tử, commit đúng file đó.
 - **Đường dẫn**: chỉ `.md` trong 5 thư mục, không file/thư mục ẩn, không symlink; tên file NFD từ iPhone khớp NFC.
