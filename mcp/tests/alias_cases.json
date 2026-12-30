@@ -1,5 +1,5 @@
 {
- "note": "Ca kiểm che tên chung của comm-radar (core/tests/alias_cases.json), central-brain (plugins/alias-guard/alias_cases.json) và obsidian-kb (mcp/tests/alias_cases.json). Ba tệp phải giống hệt nhau: sửa một bên thì chép sang các bên kia. Tên đều là tên giả.",
+ "note": "Ca kiểm che tên chung của comm-radar (core/tests/alias_cases.json), central-brain (plugins/alias-guard/alias_cases.json), obsidian-kb (mcp/tests/alias_cases.json) và Ví (WalletUIClone/test/alias_cases.json). Bốn tệp phải giống hệt nhau: sửa một bên thì chép sang các bên kia. Tên đều là tên giả.",
  "entries": [
   {
    "alias": "KH-T",
@@ -115,6 +115,24 @@
    "alias": "KH-K",
    "names": [
     "Doanh"
+   ]
+  },
+  {
+   "alias": "KH-J",
+   "names": [
+    "cúc"
+   ]
+  },
+  {
+   "alias": "KH-R",
+   "names": [
+    "Thuỷ"
+   ]
+  },
+  {
+   "alias": "KH-S",
+   "names": [
+    " Vượng  Phát "
    ]
   }
  ],
@@ -334,6 +352,26 @@
   [
    "Doanh nghiệp bảo hiểm có doanh thu tốt, Doanh đã gọi, anh Doanh nghiệp vụ gì?",
    "Doanh nghiệp bảo hiểm có doanh thu tốt, KH-K đã gọi, anh KH-K nghiệp vụ gì?"
+  ],
+  [
+   "trà hoa cúc, Cúc gọi, chị cúc nhắn",
+   "trà hoa cúc, KH-J gọi, chị KH-J nhắn"
+  ],
+  [
+   "Thủy gọi, chị thủy và Thuỷ, THÚY",
+   "KH-R gọi, chị KH-R và KH-R, THÚY"
+  ],
+  [
+   "A. Dũng gọi, N. Dũng gọi, DŨNG CHUYỂN",
+   "A. KH-D gọi, N. Dũng gọi, KH-D CHUYỂN"
+  ],
+  [
+   "Tài khoản1, Tài năng, Hòa gọi, anh Hòa",
+   "KH-A khoản1, Tài năng, KH-H gọi, anh KH-H"
+  ],
+  [
+   "Vượng Phát gọi",
+   "KH-S gọi"
   ]
  ],
  "word_phrases": [
@@ -341,6 +379,8 @@
   "an sinh",
   "an toàn",
   "bình quân",
+  "bình thường",
+  "bình ổn",
   "bảo dưỡng",
   "bảo hiểm",
   "bảo hành",
@@ -393,6 +433,11 @@
   "hải sản",
   "hậu cần",
   "hậu mãi",
+  "hằng ngày",
+  "hằng năm",
+  "hằng quý",
+  "hằng tháng",
+  "hằng tuần",
   "khôi phục",
   "kim cương",
   "kim loại",
@@ -430,6 +475,7 @@
   "ngoại hạng",
   "ngoại hối",
   "ngoại khoa",
+  "ngoại lệ",
   "ngoại ngữ",
   "ngoại thương",
   "ngoại trú",
@@ -464,6 +510,7 @@
   "phát sinh",
   "phát triển",
   "phúc lợi",
+  "phương châm",
   "phương hướng",
   "phương pháp",
   "phương thức",
@@ -537,11 +584,13 @@
   "trung hạn",
   "trung tâm",
   "trí tuệ",
+  "trường học",
   "trường hợp",
   "tài chính",
   "tài khoản",
   "tài liệu",
   "tài nguyên",
+  "tài năng",
   "tài sản",
   "tài trợ",
   "tài xế",
@@ -568,6 +617,7 @@
  ],
  "plain_phrases": [
   "bao hiem",
+  "binh thuong",
   "chi phi",
   "chi tiet",
   "cong ty",
@@ -575,6 +625,9 @@
   "doanh nghiep",
   "doanh so",
   "doanh thu",
+  "hang nam",
+  "hang ngay",
+  "hang thang",
   "hoa don",
   "hoan tien",
   "lien he",
@@ -582,6 +635,7 @@
   "luong thang",
   "ngan hang",
   "ngan sach",
+  "ngoai le",
   "ngoai te",
   "ngoai tru",
   "nhan vien",
@@ -590,6 +644,8 @@
   "noi tru",
   "phat hanh",
   "phat sinh",
+  "phuong an",
+  "phuong phap",
   "phuong thuc",
   "quyet toan",
   "sinh nhat",
@@ -608,6 +664,8 @@
   "thuong mai",
   "tin dung",
   "trung tam",
+  "truong hoc",
+  "truong hop",
   "van phong"
  ],
  "common_words": [

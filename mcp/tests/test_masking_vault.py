@@ -264,5 +264,9 @@ def test_everyday_words_are_not_people():
         {"alias": "NG-TAIIA", "names": ["Tài"]}, {"alias": "NG-NGOAI", "names": ["Ông Ngoại"]}, {"alias": "NG-THANH", "names": ["Lê Thị Tư"], "display": "Cô Tư", "previous_aliases": ["Thanh", "tư", "KH-T1"]}]}))
     assert m.mask("Tài liệu nằm ngoài tủ, tài khoản ngoại tệ") == "Tài liệu nằm ngoài tủ, tài khoản ngoại tệ"
     assert m.mask("Tài gửi rồi, anh tài và ông ngoại đã nhận") == "NG-TAIIA gửi rồi, anh NG-TAIIA và NG-NGOAI đã nhận"
+    # liên kết tới hồ sơ: đích đã chỉ rõ là ai
+    m = Masker(AliasTable.parse({"entries": [{"key": KEY_HUNG, "alias": "NG-THANH", "names": ["Cô Thanh", "Lê Thị Tư"], "display": "Cô Tư", "previous_aliases": ["Thanh", "tư", "KH-T1"]}]}))
+    assert m.mask(f"gặp [[01-People/{KEY_HUNG}|Thanh]], [[Cô Thanh|Thanh]] và [[Biểu phí|phí Thanh toán]]") == "gặp NG-THANH, NG-THANH và phí Thanh toán"
+    assert m.unmask("Nguyễn Thanh Hải gặp Thanh") == "Nguyễn Thanh Hải gặp Cô Tư"
     # ghi vào vault: bí danh cũ trùng chữ thường không được biến chữ thường thành tên người
     assert m.unmask("Thanh toán tư vấn, thanh lý, Thanh đã nhận, ng-thanh và kh-t1") == "Thanh toán tư vấn, thanh lý, Cô Tư đã nhận, Cô Tư và Cô Tư"

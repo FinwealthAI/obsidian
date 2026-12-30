@@ -116,13 +116,15 @@ WORD_PHRASES = frozenset((
     "trung bình|trung hạn|trường hợp|văn bản|văn phòng|văn hoá|văn hóa|vĩnh viễn|dung lượng|dung tích|duy nhất|dương lịch|"
     "chính sách|chính thức|chính phủ|chính xác|chi phí|chi tiêu|chi tiết|chi nhánh|khôi phục|kỳ hạn|phát hành|phát sinh|"
     "phát triển|phát hiện|sáng tạo|tường trình|vi phạm|ý kiến|ý tưởng|nội dung|nội bộ|nội trú|nội địa|nội tệ|nội khoa|nội soi|"
-    "nội thất|ngoại tệ|ngoại trú|ngoại hối|ngoại khoa|ngoại thương|ngoại ngữ|ngoại hạng|nguyên văn|doanh nghiệp|doanh thu|doanh số|pháp luật|pháp lý|pháp nhân"
+    "nội thất|ngoại tệ|ngoại trú|ngoại hối|ngoại khoa|ngoại thương|ngoại ngữ|ngoại hạng|nguyên văn|doanh nghiệp|doanh thu|doanh số|pháp luật|pháp lý|pháp nhân|"
+    "bình thường|bình ổn|hằng ngày|hằng tuần|hằng tháng|hằng quý|hằng năm|trường học|tài năng|phương châm|ngoại lệ"
 ).split("|"))
 # SMS, nội dung chuyển khoản viết không dấu; chỉ xét khi cả vế câu không có dấu ("Chi nhanh tay lên" là người tên Chi)
 PLAIN_PHRASES = frozenset((
     "thanh toan|thanh khoan|thanh ly|thanh cong|thanh vien|thanh pho|tai khoan|tai chinh|tai san|tin dung|bao hiem|cong ty|"
     "cong viec|hoa don|hoan tien|ngan hang|ngan sach|lien he|loi nhuan|luong thang|nhan vien|phuong thuc|quyet toan|"
-    "sinh nhat|thong tin|thu nhap|thu phi|thuong mai|trung tam|van phong|chi phi|chi tiet|phat hanh|phat sinh|noi dung|noi bo|noi tru|ngoai te|ngoai tru|doanh nghiep|doanh thu|doanh so"
+    "sinh nhat|thong tin|thu nhap|thu phi|thuong mai|trung tam|van phong|chi phi|chi tiet|phat hanh|phat sinh|noi dung|noi bo|noi tru|ngoai te|ngoai tru|doanh nghiep|doanh thu|doanh so|"
+    "truong hop|truong hoc|phuong an|phuong phap|ngoai le|binh thuong|hang ngay|hang thang|hang nam"
 ).split("|"))
 _SEGMENT_END = re.compile(r"[\n:;|.,()]")
 
@@ -133,7 +135,7 @@ def _has_marks(text: str) -> bool:
 
 def starts_word_phrase(text: str, start: int, end: int) -> bool:
     """True nếu chữ ở [start:end] cùng chữ ngay sau thành một cụm từ thường: "Thanh toán", "tài khoản", "THANH TOAN" (không phải "Thanh Toán")."""
-    word, after = text[start:end], re.match(r"\s+([^\W\d_]+)", text[end:])
+    word, after = text[start:end], re.match(r"\s+([^\W\d_]+)(?!\w)", text[end:])
     if not after or not (after.group(1).islower() or word.isupper() and after.group(1).isupper()):
         return False
     pair = f"{word} {after.group(1)}".lower()
@@ -158,12 +160,12 @@ def _tones(word: str) -> tuple[str, str]:
     return "".join(ch for ch in raw if ch not in tones), "".join(ch for ch in raw if ch in tones)
 
 
-def _in_other_full_name(text: str, start: int, end: int) -> bool:
+def in_other_full_name(text: str, start: int, end: int) -> bool:
     """True nếu tên 1 từ đang nằm trong họ tên đầy đủ hoặc viết tắt có dấu chấm (vd 'Trần Hùng', 'Hùng.Anh', 'N. Phương')."""
     if _followed_by_name_word(text, end):
         return True
     before_dot = re.search(r"([^\W\d_]+)\.\s*$", text[:start])
-    if before_dot and len(before_dot.group(1)) == 1 and before_dot.group(1).isupper():
+    if before_dot and len(before_dot.group(1)) == 1 and before_dot.group(1).isupper() and before_dot.group(1) not in "ACE":      # "A. Hùng" là anh Hùng
         return True
     before = re.search(r"([^\W\d_]+) +$", text[:start])
     if before and _is_cap_name(before.group(1)):
@@ -198,6 +200,16 @@ COMMON_WORDS = frozenset((
 ).split())
 
 
+_TWINS = {a: b for x in ("òa oà", "óa oá", "ỏa oả", "õa oã", "ọa oạ", "òe oè", "óe oé", "ỏe oẻ", "õe oẽ", "ọe oẹ", "ùy uỳ", "úy uý", "ủy uỷ", "ũy uỹ", "ụy uỵ")
+          for a, b in (x.split(), x.split()[::-1])}
+
+
+def _written(core: str) -> list[str]:
+    """Các cách viết của tên một chữ: hai kiểu đặt dấu ("Hoà", "Hòa") và viết hoa toàn bộ. "HOA", "LAN" không dấu thì thôi: trùng mã cổ phiếu, chữ in hoa không dấu."""
+    forms = [core, *([core[:-2] + _TWINS[core[-2:]]] if core[-2:] in _TWINS else [])]
+    return [*forms, *(f.upper() for f in forms if not f.isascii())]
+
+
 class NameRule:
     """`entries`: (bí danh, các cách gọi, bí danh cũ). Bí danh cũ cũng được che thành mã hiện tại."""
 
@@ -210,7 +222,7 @@ class NameRule:
         self.single: dict[str, str] = {}
         alone: set[str] = set()
         for alias, names, previous in rows:
-            for name in (unicodedata.normalize("NFC", n) for n in [*names, *(p for p in previous if p not in current)]):
+            for name in (" ".join(unicodedata.normalize("NFC", n).split()) for n in [*names, *(p for p in previous if p not in current)]):
                 core = strip_honorific(name)
                 if " " in name:
                     self._add(norm(name), name, alias)
@@ -220,9 +232,14 @@ class NameRule:
                     self._add(norm(core), core, alias)
                 elif core and sum(1 for c in core if c.isalpha()) >= 2:
                     self.single.setdefault(core, alias)
-                    if core.lower() not in COMMON_WORDS or " " not in name.strip() and core[0].isupper():
-                        alone.add(core)
-        self._single_ci = {k.lower(): v for k, v in self.single.items()}
+                    common = core.lower() in COMMON_WORDS
+                    for form in _written(core[0].upper() + core[1:]):      # bảng ghi thường "cúc" thì che "Cúc", không che "hoa cúc"
+                        self.single.setdefault(form, alias)
+                        if (not common or " " not in name and core[0].isupper()) and not (common and form.isupper()):
+                            alone.add(form)
+        self._single_ci: dict[str, str] = {}
+        for word, alias in self.single.items():
+            self._single_ci.setdefault(word.lower(), alias)
         b0, b1 = r"(?<![\w])", r"(?![\w])"
         multi = "|".join(filter(None, map(_vn_phrase_pattern, sorted(self.multi, key=len, reverse=True))))
         names = "|".join(re.escape(k) for k in sorted(self.single, key=len, reverse=True))
@@ -263,6 +280,6 @@ class NameRule:
             text = self._re_hon.sub(lambda m: m.group(0) if _followed_by_name_word(text, m.end()) or _called_phrase(text, m.start(2), m.end())
                                     else m.group(1) + put(self._single_ci[m.group(2).lower()], m.group(2)), text)
         if self._re_alone:
-            text = self._re_alone.sub(lambda m: m.group(0) if _in_other_full_name(text, m.start(), m.end()) or starts_word_phrase(text, m.start(), m.end())
+            text = self._re_alone.sub(lambda m: m.group(0) if in_other_full_name(text, m.start(), m.end()) or starts_word_phrase(text, m.start(), m.end())
                                       else put(self.single[m.group(1)], m.group(1)), text)
         return text

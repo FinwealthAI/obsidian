@@ -19,7 +19,7 @@ import unicodedata
 from collections.abc import Callable
 
 from .aliases import AliasTable
-from .name_rule import NameRule, starts_word_phrase
+from .name_rule import NameRule, in_other_full_name, starts_word_phrase
 
 KEY_RE = re.compile(r"\bng-[0-9a-f]{12}\b")
 LINK_RE = re.compile(r"\[\[([^\]\|\n]+)(?:\|([^\]\n]+))?\]\]")
@@ -114,12 +114,12 @@ class Masker:
         self._rule = NameRule((e.alias, [n for n in (*e.names, e.display) if n], e.previous_aliases) for e in table.entries)
         self._emails = {m.lower(): e.alias for e in table.entries for m in e.emails}
         self._phones = {_digits(p): e.alias for e in table.entries for p in e.phones if len(_digits(p)) >= 9}
-        aliases: dict[str, str] = {e.alias.lower(): e.alias for e in table.entries}
+        aliases: dict[str, str] = {e.alias.lower() if _code(e.alias) else e.alias: e.alias for e in table.entries if _code(e.alias) or _usable(e.alias)}
         for e in table.entries:
             for a in filter(_usable, e.previous_aliases):
                 aliases.setdefault(a.lower() if _code(a) else a, e.alias)
         self._aliases = aliases
-        alts = [(f"(?i:{re.escape(a)})" if a.lower() == a or _code(a) else re.escape(a)) for a in sorted(aliases, key=len, reverse=True)]
+        alts = [(f"(?i:{re.escape(a)})" if _code(a) else re.escape(a)) for a in sorted(aliases, key=len, reverse=True)]
         self._alias_re = re.compile(f"{_B}({'|'.join(alts)}){_E}") if alts else None
 
     # ------------------------------------------------------------------ đọc
@@ -127,12 +127,17 @@ class Masker:
         e = self.table.by_key(key)
         return e.alias if e else "[mã người]"
 
+    def _link(self, m: re.Match) -> str:
+        """[[đích|nhãn]] → nhãn. Đích là hồ sơ một người thì là mã người đó: nhãn "Thanh" đứng một mình không đủ để luật tên nhận ra."""
+        who = self._rule.sub(m.group(1).strip().split("/")[-1].removesuffix(".md"))
+        return who if m.group(2) and who.lower() in self._aliases else (m.group(2) or m.group(1)).strip()
+
     def mask(self, text: str | None, *, address: bool = True) -> str:
         if not text:
             return text or ""
         t = nfc(text)
         t = KEY_RE.sub(lambda m: self._key(m.group(0)), t)
-        t = LINK_RE.sub(lambda m: (m.group(2) or m.group(1)).strip(), t)
+        t = LINK_RE.sub(self._link, t)
         t = EMAIL_RE.sub(lambda m: self._emails.get(m.group(0).lower(), "[EMAIL]"), t)
         # số có từ khoá (STK, CCCD…) TRƯỚC SĐT: không để SĐT nuốt nửa số rồi lọt phần đuôi
         t = ACCOUNT_RE.sub(lambda m: f"{m.group(1)}{m.group(2)}[SỐ TÀI KHOẢN]", t)
@@ -202,7 +207,8 @@ class Masker:
         def sub(m: re.Match) -> str:
             code = self._aliases.get(m.group(0)) or self._aliases.get(m.group(0).lower())
             e = self.table.by_alias(code) if code else None
-            if e is None or " " not in m.group(0) and starts_word_phrase(text, m.start(), m.end()):      # bí danh cũ "Thanh" trong "Thanh toán"
+            # bí danh cũ "Thanh" trong "Thanh toán", "Nguyễn Thanh Hải" không phải người đó
+            if e is None or m.group(0).isalpha() and (starts_word_phrase(text, m.start(), m.end()) or in_other_full_name(text, m.start(), m.end())):
                 return m.group(0)
             stem = link_for(e.key) if (link_for and e.key) else None
             return f"[[{stem}|{e.label}]]" if stem else e.label
