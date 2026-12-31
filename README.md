@@ -239,8 +239,9 @@ duyệt ở `_Gợi ý hồ sơ.md` và viết vào file `_Danh bạ/` để l�
 
 Trong mọi ghi chú, gõ `[[` rồi vài chữ của tên: Obsidian gợi ý theo tên file và `aliases`. Để người CHƯA có hồ sơ cũng
 hiện ra, luồng nền (`mcp/obsidian_kb/directory.py`, cùng nhịp 5 phút với gắn mã) dựng `01-People/_Danh bạ/<tên thường
-gọi>.md` cho người có tin nhắn trong 90 ngày (comm-radar `GET /internal/people/recent`, cùng token bảng bí danh, chỉ trả
-mã người + ngày; tên / cách gọi lấy từ bảng bí danh đã có). File danh bạ đã có `person_key`, `aliases` trống (tên file là
+gọi>.md` cho MỌI người có trong bảng bí danh của comm-radar, kể cả người lâu không nhắn, tối đa 2.000 người, mỗi lượt tạo
+100 file, ai vừa liên lạc thì tạo trước (comm-radar `GET /internal/people/recent`, cùng token bảng bí danh, chỉ trả mã
+người + ngày). Người chưa được đặt bí danh ở trang Người của comm-radar thì chưa có. File danh bạ đã có `person_key`, `aliases` trống (tên file là
 tên hiển thị: mỗi người MỘT dòng gợi ý, không liệt kê mọi tên các liên hệ đã gộp; chủ tự thêm cách gọi nếu muốn) và các
 mục của mẫu hồ sơ.
 
@@ -249,7 +250,7 @@ mục của mẫu hồ sơ.
   `[[Tên]]`.
 - Muốn lập hồ sơ cho người đó: viết thẳng vào file danh bạ (một ý dưới mục bất kỳ, hoặc điền ngày sinh). Ngừng sửa
   30 phút → máy chuyển nguyên văn thành `01-People/<tên>.md` (đã có mã người). Liên kết `[[Tên]]` cũ vẫn đúng.
-- Người đã có hồ sơ hoặc quá 90 ngày không liên lạc: máy xoá file danh bạ chưa ai viết vào. Xoá một file danh bạ = bỏ
+- Người đã có hồ sơ hoặc không còn trong bảng bí danh: máy xoá file danh bạ chưa ai viết vào. Xoá một file danh bạ = bỏ
   người đó, không tạo lại (danh sách bỏ ở `KB_DATA_DIR/directory.json`). Không xoá được cả thư mục `_Danh bạ`.
 - Trùng tên với ghi chú khác → file mang thêm bí danh (`<tên> NG-…`). `/healthz` báo `people.directory` (số đếm).
 

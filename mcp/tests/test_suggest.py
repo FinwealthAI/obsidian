@@ -251,7 +251,7 @@ def test_zalo_birthday_is_written_without_a_tick(ctx, people, store):
 
 def test_zalo_birthday_fills_directory_file_which_becomes_a_dossier(ctx, store, tmp_path):
     table = ctx.aliases.table()
-    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    d = Directory(ctx.vault, ctx.index, lambda: AliasTable([table.by_key(KEY_LAN)]), lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
     assert accept(store, ctx.index, table, [{"person_key": KEY_LAN, "kind": "birthday", "date": "1990-05-12", "auto": True, "source": "zalo"}]) == ["new"]
     rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
     assert rv.run_once()["applied"] == 0 and store.by_state("approved")          # chưa có file danh bạ: chờ
@@ -292,7 +292,7 @@ def test_followed_person_without_dossier_waits_for_a_tick_then_gets_one(ctx, sto
 
 def test_tick_goes_into_the_directory_file_when_there_is_one(ctx, store, tmp_path):
     table = ctx.aliases.table()
-    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    d = Directory(ctx.vault, ctx.index, lambda: AliasTable([table.by_key(KEY_LAN)]), lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
     assert d.run_once().created == 1
     accept(store, ctx.index, table, [_follow()])
     rv = Reviewer(ctx.vault, ctx.index, store, lambda: table, clock=lambda: FAR)
@@ -336,7 +336,7 @@ def test_deleted_dossier_is_not_brought_back_by_old_suggestions(people, store):
 
 def test_tick_for_something_already_in_the_directory_file_is_done(ctx, store, tmp_path):
     table = ctx.aliases.table()
-    d = Directory(ctx.vault, ctx.index, lambda: table, lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
+    d = Directory(ctx.vault, ctx.index, lambda: AliasTable([table.by_key(KEY_LAN)]), lambda: {KEY_LAN: "2026-12-20"}, tmp_path / "d.json", clock=lambda: FAR)
     d.run_once()
     store.add(KEY_LAN, "interest", "golf", state="approved", source="followed")
     [stub] = (ctx.vault.root / "01-People/_Danh bạ").iterdir()

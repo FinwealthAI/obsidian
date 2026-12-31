@@ -18,8 +18,15 @@ HUNG = f"{DIR}/anh Hùng Mẫu.md"
 LAN = f"{DIR}/chị Lan.md"
 
 
+ONLY_HUNG = {**TABLE, "entries": [TABLE["entries"][0]]}
+
+
 def _dir(ctx, recent, *, clock=lambda: 1e12):
-    d = Directory(ctx.vault, ctx.index, lambda: AliasTable.parse(TABLE), lambda: dict(recent),
+    """Bảng bí danh chỉ gồm người có trong `recent`."""
+    full = AliasTable.parse(TABLE)
+    keys = {full.current_key(k) for k in recent}
+    table = {**TABLE, "entries": [e for e in TABLE["entries"] if e["key"] in keys]}
+    d = Directory(ctx.vault, ctx.index, lambda: AliasTable.parse(table), lambda: dict(recent),
                   ctx.settings.data_dir / "directory.json", quiet_s=1800, clock=clock)
     ctx.directory = d
     return d
@@ -87,12 +94,12 @@ def test_name_clash_gets_alias_suffix(ctx):
     assert ctx.vault.list_machine(DIR) == [f"{DIR}/anh Hùng Mẫu NG-HUNGA.md"]
 
 
-def test_removes_untouched_stub_when_dossier_exists_or_not_recent(ctx):
+def test_removes_untouched_stub_when_dossier_exists_or_left_the_table(ctx):
     d = _dir(ctx, {KEY_HUNG: "2026-12-20", KEY_LAN: "2026-12-01"})
     d.run_once()
     assert set(ctx.vault.list_machine(DIR)) == {HUNG, LAN}
     (ctx.vault.root / "01-People/anh Hùng Mẫu.md").write_text(f"---\nperson_key: {KEY_HUNG}\n---\n# anh Hùng Mẫu\n")
-    d.recent = lambda: {KEY_HUNG: "2026-12-20"}                              # chị Lan quá 90 ngày
+    d.table = lambda: AliasTable.parse(ONLY_HUNG)                            # chị Lan không còn trong bảng bí danh
     res = d.run_once()
     assert res.removed == 2 and ctx.vault.list_machine(DIR) == [] and d.stems() == {}
 
@@ -187,7 +194,7 @@ def test_extra_frontmatter_key_counts_as_owner_writing(ctx):
     p = ctx.vault.root / HUNG
     p.write_text(p.read_text().replace("role: ''", "role: ''\ncompany: Công ty X"))
     assert not untouched(p.read_text())
-    d.recent = lambda: {}                                                    # quá 90 ngày: không được xoá chữ chủ
+    d.table = lambda: AliasTable()                                           # không còn trong bảng: không được xoá chữ chủ
     _age(ctx, HUNG)
     res = d.run_once()
     assert res.removed == 0 and res.promoted == 1
@@ -215,13 +222,13 @@ def test_repushed_stub_after_promote_not_duplicated(ctx):
 def test_case_change_reuses_file_and_waiting_file_holds_person(ctx):
     d = _dir(ctx, {KEY_HUNG: "2026-12-20"})
     d.run_once()
-    t = {**TABLE, "entries": [{**TABLE["entries"][0], "display": "Anh Hùng Mẫu"}, TABLE["entries"][1]]}
+    t = {**TABLE, "entries": [{**TABLE["entries"][0], "display": "Anh Hùng Mẫu"}]}
     d.table = lambda: AliasTable.parse(t)
     assert d.run_once().created == 0 and ctx.vault.list_machine(DIR) == [HUNG]     # không tạo file thứ hai
     p = ctx.vault.root / HUNG
     p.write_text(p.read_text().replace("## Ghi chú\n", "## Ghi chú\n\n- x\n"))  # chủ đang viết dở
     d.clock = time.time
-    t2 = {**TABLE, "entries": [{**TABLE["entries"][0], "display": "Hùng"}, TABLE["entries"][1]]}
+    t2 = {**TABLE, "entries": [{**TABLE["entries"][0], "display": "Hùng"}]}
     d.table = lambda: AliasTable.parse(t2)
     res = d.run_once()
     assert res.waiting == 1 and res.created == 0 and ctx.vault.list_machine(DIR) == [HUNG]
@@ -278,3 +285,34 @@ def test_drop_machine_aliases_rules():
     assert split_frontmatter(out)[0]["aliases"] == ["Lan Béo"]
     assert drop_machine_aliases(t, ["không có"]) is None
     assert drop_machine_aliases("---\nperson_key: x\n---\n# a\n", ["a"]) is None
+
+
+def test_everyone_in_alias_table_gets_a_file_even_without_recent_messages(ctx):
+    t = {"entries": [*TABLE["entries"], {"key": "ng-111111111111", "alias": "NG-TRONG", "names": []}], "moved": {}}
+    d = _dir_table(ctx, t, {})
+    assert d.run_once().created == 2
+    assert set(ctx.vault.list_machine(DIR)) == {HUNG, LAN}                   # mục không có tên: bỏ
+    d.recent = lambda: {KEY_LAN: "2026-12-20"}
+    res = d.run_once()
+    assert res.created == res.removed == res.updated == 0
+
+
+def test_recent_people_first_when_over_the_limit(ctx, monkeypatch):
+    monkeypatch.setattr("obsidian_kb.directory.MAX_STUBS", 1)
+    _dir_table(ctx, TABLE, {KEY_LAN: "2026-12-20"}).run_once()
+    assert ctx.vault.list_machine(DIR) == [LAN]
+
+
+def test_same_name_people_keep_their_files_when_order_changes(ctx):
+    """[[Lan]] đã viết phải luôn chỉ về một người, dù người trùng tên vừa nhắn tin."""
+    a, b = "ng-aaaaaaaaaaaa", "ng-bbbbbbbbbbbb"
+    t = {"entries": [{"key": a, "alias": "NG-AAAAA", "names": ["Lan"]}, {"key": b, "alias": "NG-BBBBB", "names": ["Lan"]}],
+         "moved": {}}
+    d = _dir_table(ctx, t, {a: "2026-12-20"})
+    d.run_once()
+    want = {a: "Lan", b: "Lan NG-BBBBB"}
+    assert d.stems() == want
+    d.recent = lambda: {b: "2026-12-30"}
+    d.run_once()
+    assert d.stems() == want
+    assert split_frontmatter((ctx.vault.root / DIR / "Lan.md").read_text())[0]["person_key"] == a

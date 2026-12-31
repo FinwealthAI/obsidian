@@ -1,15 +1,15 @@
 """Danh bạ gợi ý tên: gõ `[[` + tên trong Obsidian là ra người (kể cả người chưa có hồ sơ).
 
 Máy dựng `01-People/_Danh bạ/<tên thường gọi>.md` (vùng máy quản lý: agent / MCP không đọc, chỉ mục không chứa) cho
-người có tin nhắn trong 90 ngày gần đây (comm-radar `GET /internal/people/recent`, chỉ mã người + ngày) mà CHƯA có hồ sơ
-01-People. Tên file = tên hiển thị trong bảng bí danh chung; `aliases` để trống (chỉ chủ thêm cách gọi), nên gõ `[[`
+MỌI người trong bảng bí danh chung của comm-radar mà CHƯA có hồ sơ 01-People, kể cả người lâu không nhắn. Ngày liên lạc
+(comm-radar `GET /internal/people/recent`, chỉ mã người + ngày) chỉ để xếp ai được tạo trước. Tên file = tên hiển thị trong bảng bí danh chung; `aliases` để trống (chỉ chủ thêm cách gọi), nên gõ `[[`
 ra MỘT dòng cho mỗi người, không liệt kê mọi tên các liên hệ đã gộp.
 
 - Liên kết `[[Tên]]` vẫn đúng khi người đó có hồ sơ: hồ sơ mới mang cùng tên file, máy xoá file danh bạ.
 - Chủ viết vào file danh bạ (thêm ý vào một mục, điền ngày sinh…) → sau `quiet_s` không sửa, máy chuyển nguyên văn
   thành hồ sơ thật `01-People/<tên>.md` (đã có person_key, không cần gắn mã).
 - Chủ xoá file danh bạ → không tạo lại người đó.
-- Người không còn liên lạc 90 ngày / đã có hồ sơ → máy xoá file (chỉ khi chủ chưa viết gì vào).
+- Người không còn trong bảng bí danh / đã có hồ sơ → máy xoá file (chỉ khi chủ chưa viết gì vào).
 "Chưa viết gì" xét theo NỘI DUNG (thân đúng mẫu, frontmatter trống), không theo trạng thái lưu: mất file trạng thái
 cũng không biến cả danh bạ thành hồ sơ. Log chỉ số đếm.
 """
@@ -37,8 +37,10 @@ log = logging.getLogger(__name__)
 PEOPLE = "01-People"
 DIR = f"{PEOPLE}/_Danh bạ"
 DAYS = 90
-MAX_STUBS = 500
+MAX_STUBS = 2000
 ALIASES_V = 2               # trạng thái < 2: file danh bạ cũ còn mọi tên đã gộp trong `aliases` → dọn một lần
+# KHÔNG sửa chữ trong NOTE: `untouched` so nguyên văn, đổi một chữ là mọi file danh bạ đang có bị coi như chủ đã viết
+# vào và bị chuyển hết thành hồ sơ.
 NOTE = ("<!-- Danh bạ gợi ý tên (máy tạo: người liên lạc 90 ngày gần đây, chưa có hồ sơ). Gõ [[ rồi tên ở ghi chú "
         "khác để liên kết. Viết vào các mục dưới → sau 30 phút không sửa, máy chuyển thành hồ sơ thật trong "
         "01-People. Xoá file này = không tạo lại. -->")
@@ -211,21 +213,34 @@ class Directory:
         busy = {f.key for f in files if not f.untouched and f.key}
         taken |= {Path(f.rel).stem.casefold() for f in files if not f.untouched}
         current = {Path(f.rel).stem.casefold(): f.rel for f in files if f.untouched}
+        seen: dict[str, str] = {}
+        for k, day in recent.items():
+            ck = table.current_key(k)
+            seen[ck] = max(day, seen.get(ck, ""))
+        # mục không có tên nào thì chỉ có mã NG-…: gõ tên không ra được, bỏ
+        people = {e.key: e for e in table.entries if e.key and (e.display or e.names)
+                  and not (e.key in has_dossier or e.key in dismissed or e.key in busy)}
+        keys = sorted(people, key=lambda k: (seen.get(k, ""), k), reverse=True)[:MAX_STUBS]       # gần đây trước
+        cands = {k: [s for s in map(_stem, (people[k].label, f"{people[k].label} {people[k].alias}")) if s] for k in keys}
         out: dict[str, str] = {}
-        for key in sorted(recent, key=lambda k: (recent[k], k), reverse=True):    # gần đây trước
-            ck = table.current_key(key)
-            e = table.by_key(ck)
-            if e is None or ck in has_dossier or ck in dismissed or ck in busy or ck in out.values():
+        done: set[str] = set()
+        # hai người trùng tên: ai đang giữ tên file nào thì giữ nguyên, không thì [[Tên]] đã viết sẽ trỏ sang người kia
+        for f in files:
+            stem = Path(f.rel).stem.casefold()
+            if f.untouched and f.key not in done and stem not in taken \
+                    and stem in {c.casefold() for c in cands.get(f.key, ())}:
+                taken.add(stem)
+                done.add(f.key)
+                out[f.rel] = f.key
+        for key in keys:
+            if key in done:
                 continue
-            for cand in (e.label, f"{e.label} {e.alias}"):
-                stem = _stem(cand)
-                if stem is None or stem.casefold() in taken:
+            for stem in cands[key]:
+                if stem.casefold() in taken:
                     continue
                 taken.add(stem.casefold())
                 # file cũ chỉ khác hoa / thường (hoặc NFD): dùng lại đúng tên đang có, không tạo file thứ hai
-                out[current.get(stem.casefold(), f"{DIR}/{stem}.md")] = ck
-                break
-            if len(out) >= MAX_STUBS:
+                out[current.get(stem.casefold(), f"{DIR}/{stem}.md")] = key
                 break
         return out
 
