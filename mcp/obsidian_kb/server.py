@@ -66,6 +66,9 @@ Section = Literal["Thông tin cá nhân", "Phong cách làm việc", "Điểm m�
 SECTIONS = list(Section.__args__)
 assert SECTIONS == PEOPLE_SECTIONS
 MAX_TEXT = 20000
+MAX_MEETING_INTERNAL = 100_000
+MAX_MEETING_BODY = 256 * 1024
+MEETING_KINDS = ("họp", "gọi", "gặp")
 MAX_INBOX = 2000
 HISTORY = procedures.HISTORY
 # nhãn Masker để lại chỗ số, ngày sinh, địa chỉ: ghi đè cả mục bằng chữ có nhãn là xoá mất dữ liệu thật
@@ -1154,6 +1157,101 @@ def create_app(ctx: Ctx):
         log.info("câu hỏi quy trình nhận: %d mục (%d mới)", len(out), out.count("new"))
         return JSONResponse({"results": out})
 
+    async def meeting_note(request):
+        """Ghi biên bản họp mới vào 02-Meetings/ từ dịch vụ nội bộ (vd tinyasr-stt). Không bao giờ ghi đè."""
+        if (bad := internal_ok(request)) is not None:
+            return bad
+        raw = await request.body()
+        if len(raw) > MAX_MEETING_BODY:
+            return JSONResponse({"error": "quá lớn"}, status_code=413)
+        try:
+            data = json.loads(raw.decode("utf-8"))
+        except ValueError:
+            return JSONResponse({"error": "JSON sai"}, status_code=400)
+        if not isinstance(data, dict):
+            return JSONResponse({"error": "JSON phải là object"}, status_code=400)
+
+        title = data.get("title")
+        if not isinstance(title, str) or not title.strip():
+            return JSONResponse({"error": "thiếu title"}, status_code=422)
+        kind = data.get("kind", "họp")
+        if kind not in MEETING_KINDS:
+            return JSONResponse({"error": "kind phải là họp | gọi | gặp"}, status_code=422)
+        day = data.get("day", "")
+        if not isinstance(day, str):
+            return JSONResponse({"error": "day không hợp lệ"}, status_code=422)
+        attendees = data.get("attendees", [])
+        if attendees is None:
+            attendees = []
+        if (not isinstance(attendees, list) or len(attendees) > 50
+                or not all(isinstance(a, str) for a in attendees)):
+            return JSONResponse({"error": "attendees phải là danh sách chuỗi (≤ 50)"}, status_code=422)
+        fields = {}
+        for name in ("context", "content", "decisions", "followups"):
+            val = data.get(name, "")
+            if val is None:
+                val = ""
+            if not isinstance(val, str):
+                return JSONResponse({"error": f"{name} phải là chuỗi"}, status_code=422)
+            fields[name] = val
+        auto_rename = data.get("auto_rename", True)
+        if not isinstance(auto_rename, bool):
+            return JSONResponse({"error": "auto_rename phải là bool"}, status_code=422)
+        if sum(len(x) for x in (title, *fields.values())) > MAX_MEETING_INTERNAL:
+            return JSONResponse({"error": f"biên bản quá {MAX_MEETING_INTERNAL} ký tự"}, status_code=422)
+
+        def write() -> tuple[str, str]:
+            d = _parse_day(day, ctx.today())
+            m: Masker | None = None
+            try:
+                m = Masker(ctx.aliases.cached_table())
+            except AliasUnavailable:
+                m = None
+            keys: list[str] = []
+            shown: list[str] = []
+            for raw_name in attendees:
+                name = raw_name.strip()
+                if not name:
+                    continue
+                if m is not None:
+                    e = m.entry_for(name)
+                    if e is not None and e.key:
+                        key = m.table.current_key(e.key)
+                        stem = ctx.stem_of(m, key)
+                        keys.append(f"[[{stem}]]" if stem else key)
+                        shown.append(e.display or name)
+                        continue
+                shown.append(name)
+            base_title = safe_filename(title.strip())
+            fm = {"date": d.isoformat(), "type": kind, "attendees": keys, "tags": []}
+            max_tries = 20 if auto_rename else 1
+            for idx in range(1, max_tries + 1):
+                cur_title = base_title if idx == 1 else f"{base_title} ({idx})"
+                body = [f"# {cur_title}", ""]
+                if shown:
+                    body += [f"**Người dự:** {', '.join(shown)}", ""]
+                for head, key_name in (("Bối cảnh", "context"), ("Nội dung chính", "content"),
+                                       ("Quyết định", "decisions"), ("Việc phát sinh", "followups")):
+                    body += [f"## {head}", "", fields[key_name].strip(), ""]
+                body += ["> Chỉ ghi lại. Việc có hạn → Lời nhắc iPhone, không theo dõi ở đây.", ""]
+                rel = f"02-Meetings/{d.isoformat()} {cur_title}.md"
+                try:
+                    return ctx.vault.edit(rel, lambda _cur: join_frontmatter(fm, "\n".join(body)),
+                                          create_only=True, message="internal: meeting_note")
+                except Conflict:
+                    if not auto_rename or idx == max_tries:
+                        raise
+            raise Conflict("đã có ghi chú cùng tên")
+
+        try:
+            rel, version = await anyio.to_thread.run_sync(write)
+        except Conflict as exc:
+            return JSONResponse({"error": str(exc)}, status_code=409)
+        except VaultError as exc:
+            return JSONResponse({"error": str(exc)}, status_code=422)
+        log.info("biên bản họp nội bộ: %s", rel)
+        return JSONResponse({"ok": True, "path": rel, "version": version})
+
     async def background_loop() -> None:
         await anyio.sleep(20)                       # để MCP lên trước
         while True:
@@ -1187,7 +1285,8 @@ def create_app(ctx: Ctx):
                              Route("/internal/mail-guides/read", read_mail_guide, methods=["POST"]),
                              Route("/internal/flow-rules/seed", seed_flow_rules, methods=["POST"]),
                              Route("/internal/flow-rules/edit", edit_flow_rules, methods=["POST"]),
-                             Route("/internal/flow-rules/read", read_flow_rules, methods=["POST"])],
+                             Route("/internal/flow-rules/read", read_flow_rules, methods=["POST"]),
+                             Route("/internal/meeting-note", meeting_note, methods=["POST"])],
                      lifespan=lifespan)
 
     async def app(scope, receive, send):
