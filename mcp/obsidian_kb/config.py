@@ -52,6 +52,7 @@ class Settings:
     tz: ZoneInfo
     backup_dir: Path | None = None
     internal_token: str = ""              # comm-radar đẩy gợi ý hồ sơ (trống = tắt API nội bộ)
+    meeting_token: str = ""               # dịch vụ ghi âm, chỉ gọi được /internal/meeting-note (trống = dùng internal_token)
     autolink_interval_s: float = 300.0   # 0 = tắt tự gắn mã người
     autolink_quiet_s: float = 1800.0
 
@@ -85,6 +86,9 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
     internal_token = get("KB_INTERNAL_TOKEN")
     if internal_token and (len(internal_token) < MIN_TOKEN or internal_token in (read_token, write_token)):
         raise ConfigError(f"KB_INTERNAL_TOKEN phải ≥ {MIN_TOKEN} ký tự và khác hai token MCP (trống = tắt)")
+    meeting_token = get("KB_MEETING_TOKEN")
+    if meeting_token and (len(meeting_token) < MIN_TOKEN or meeting_token in (read_token, write_token, internal_token)):
+        raise ConfigError(f"KB_MEETING_TOKEN phải ≥ {MIN_TOKEN} ký tự và khác các token khác (trống = dùng KB_INTERNAL_TOKEN)")
     aliases_token = get("COMM_RADAR_ALIASES_TOKEN")
     if len(aliases_token) < MIN_TOKEN:
         raise ConfigError("COMM_RADAR_ALIASES_TOKEN (= ALIASES_READ_TOKEN của comm-radar) phải ≥ 24 ký tự")
@@ -107,6 +111,7 @@ def load(environ: dict[str, str] | None = None, env_file: Path | None = None) ->
         tz=ZoneInfo(get("TZ_NAME", "Asia/Ho_Chi_Minh")),
         backup_dir=Path(get("BACKUP_DIR")).expanduser() if get("BACKUP_DIR") else None,
         internal_token=internal_token,
+        meeting_token=meeting_token,
         autolink_interval_s=_interval(float(get("AUTOLINK_INTERVAL_S", "300"))),
         autolink_quiet_s=max(float(get("AUTOLINK_QUIET_S", "1800")), 60.0),
     )

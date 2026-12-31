@@ -9,10 +9,12 @@ Mọi chữ trả ra đi qua Masker (bảng bí danh comm-radar); chưa từng c
 from __future__ import annotations
 
 import functools
+import hashlib
 import hmac
 import json
 import logging
 import re
+import threading
 import time
 from collections import Counter
 from contextlib import asynccontextmanager
@@ -69,6 +71,8 @@ MAX_TEXT = 20000
 MAX_MEETING_INTERNAL = 100_000
 MAX_MEETING_BODY = 256 * 1024
 MEETING_KINDS = ("họp", "gọi", "gặp")
+# chỉ đổi mã dạng NG-…: lời ghi âm có tên thật, bí danh cũ chỉ gồm chữ ("Thanh") trong đó có thể là người khác
+_ALIAS_CODE = re.compile(r"(?<![\w-])[A-Za-z]{2,3}-[A-Za-z0-9]+(?![\w-])")
 MAX_INBOX = 2000
 HISTORY = procedures.HISTORY
 # nhãn Masker để lại chỗ số, ngày sinh, địa chỉ: ghi đè cả mục bằng chữ có nhãn là xoá mất dữ liệu thật
@@ -1157,9 +1161,23 @@ def create_app(ctx: Ctx):
         log.info("câu hỏi quy trình nhận: %d mục (%d mới)", len(out), out.count("new"))
         return JSONResponse({"results": out})
 
+    meeting_lock = threading.Lock()             # tìm bản đã ghi rồi mới ghi: hai lần gửi cùng lúc phải lần lượt
+
+    def meeting_ok(request) -> JSONResponse | None:
+        """Bearer KB_MEETING_TOKEN; chưa đặt thì tạm nhận KB_INTERNAL_TOKEN. Đã đặt thì KHÔNG nhận token kia nữa."""
+        token = s.meeting_token or s.internal_token
+        if not token:
+            return JSONResponse({"error": "tắt"}, status_code=404)
+        if not host_allowed(request.headers.get("host", ""), s.allowed_hosts):
+            return JSONResponse({"error": "host"}, status_code=421)
+        if not _bearer_ok(request.headers.get("authorization", ""), token):
+            return JSONResponse({"error": "unauthorized"}, status_code=401)
+        return None
+
     async def meeting_note(request):
-        """Ghi biên bản họp mới vào 02-Meetings/ từ dịch vụ nội bộ (vd tinyasr-stt). Không bao giờ ghi đè."""
-        if (bad := internal_ok(request)) is not None:
+        """Ghi biên bản họp mới vào 02-Meetings/ từ dịch vụ nội bộ (vd tinyasr-stt). Không bao giờ ghi đè; gửi lại cùng
+        bản ghi (cùng `source_id`, không có thì cùng nội dung) → trả ghi chú đã có, `duplicate`: true."""
+        if (bad := meeting_ok(request)) is not None:
             return bad
         raw = await request.body()
         if len(raw) > MAX_MEETING_BODY:
@@ -1197,18 +1215,51 @@ def create_app(ctx: Ctx):
         auto_rename = data.get("auto_rename", True)
         if not isinstance(auto_rename, bool):
             return JSONResponse({"error": "auto_rename phải là bool"}, status_code=422)
+        source_id = data.get("source_id") or ""
+        if not isinstance(source_id, str) or len(source_id) > 200:
+            return JSONResponse({"error": "source_id phải là chuỗi (≤ 200)"}, status_code=422)
         if sum(len(x) for x in (title, *fields.values())) > MAX_MEETING_INTERNAL:
             return JSONResponse({"error": f"biên bản quá {MAX_MEETING_INTERNAL} ký tự"}, status_code=422)
 
-        def write() -> tuple[str, str]:
+        # lưu mã băm, không lưu nguyên văn: source_id có thể là tên file ghi âm mang tên người
+        seed = ["id", source_id] if source_id else ["body", title, kind, day, attendees, fields]
+        source = "rec-" + hashlib.sha256(json.dumps(seed, sort_keys=True).encode()).hexdigest()[:24]
+
+        def existing() -> tuple[str, str] | None:
+            """Tìm trong chính ghi chú: chủ sửa hay đổi tên vẫn nhận ra, chủ xoá rồi gửi lại thì ghi mới."""
+            for rel, _st in ctx.vault.iter_notes():
+                if not rel.startswith("02-Meetings/"):
+                    continue
+                try:
+                    text, version = ctx.vault.read(rel)
+                except VaultError:
+                    continue
+                if source in text and split_frontmatter(text)[0].get("source") == source:
+                    return rel, version
+            return None
+
+        def write() -> tuple[str, str, bool]:
+            with meeting_lock:
+                found = existing()
+                return (*found, True) if found else (*create(), False)
+
+        def create() -> tuple[str, str]:
             d = _parse_day(day, ctx.today())
             m: Masker | None = None
             try:
                 m = Masker(ctx.aliases.cached_table())
             except AliasUnavailable:
                 m = None
+            ctx.index.refresh(force=True)
+
+            def named(text: str, link: bool = True) -> str:
+                if m is None:
+                    return text
+                return _ALIAS_CODE.sub(lambda x: m.unmask(x[0], (lambda key: ctx.stem_of(m, key)) if link else None), text)
+
             keys: list[str] = []
             shown: list[str] = []
+            seen: set[str] = set()
             for raw_name in attendees:
                 name = raw_name.strip()
                 if not name:
@@ -1217,13 +1268,17 @@ def create_app(ctx: Ctx):
                     e = m.entry_for(name)
                     if e is not None and e.key:
                         key = m.table.current_key(e.key)
+                        if key in seen:                    # gửi cả tên lẫn bí danh của một người
+                            continue
+                        seen.add(key)
                         stem = ctx.stem_of(m, key)
                         keys.append(f"[[{stem}]]" if stem else key)
                         shown.append(e.display or name)
                         continue
-                shown.append(name)
-            base_title = safe_filename(title.strip())
-            fm = {"date": d.isoformat(), "type": kind, "attendees": keys, "tags": []}
+                if name not in shown:
+                    shown.append(name)
+            base_title = safe_filename(named(title, link=False))     # tên file: không wikilink
+            fm = {"date": d.isoformat(), "type": kind, "attendees": keys, "tags": [], "source": source}
             max_tries = 20 if auto_rename else 1
             for idx in range(1, max_tries + 1):
                 cur_title = base_title if idx == 1 else f"{base_title} ({idx})"
@@ -1232,7 +1287,7 @@ def create_app(ctx: Ctx):
                     body += [f"**Người dự:** {', '.join(shown)}", ""]
                 for head, key_name in (("Bối cảnh", "context"), ("Nội dung chính", "content"),
                                        ("Quyết định", "decisions"), ("Việc phát sinh", "followups")):
-                    body += [f"## {head}", "", fields[key_name].strip(), ""]
+                    body += [f"## {head}", "", named(fields[key_name]).strip(), ""]
                 body += ["> Chỉ ghi lại. Việc có hạn → Lời nhắc iPhone, không theo dõi ở đây.", ""]
                 rel = f"02-Meetings/{d.isoformat()} {cur_title}.md"
                 try:
@@ -1244,13 +1299,13 @@ def create_app(ctx: Ctx):
             raise Conflict("đã có ghi chú cùng tên")
 
         try:
-            rel, version = await anyio.to_thread.run_sync(write)
+            rel, version, duplicate = await anyio.to_thread.run_sync(write)
         except Conflict as exc:
             return JSONResponse({"error": str(exc)}, status_code=409)
         except VaultError as exc:
             return JSONResponse({"error": str(exc)}, status_code=422)
-        log.info("biên bản họp nội bộ: %s", rel)
-        return JSONResponse({"ok": True, "path": rel, "version": version})
+        log.info("biên bản họp nội bộ: %s", "đã có, không ghi lại" if duplicate else "đã ghi")   # tên file có tên người
+        return JSONResponse({"ok": True, "path": rel, "version": version, "duplicate": duplicate})
 
     async def background_loop() -> None:
         await anyio.sleep(20)                       # để MCP lên trước

@@ -50,6 +50,7 @@ Obsidian iPhone (Remotely Save) ──HTTPS, Tailscale──► tailscale serve 
 | `COMM_RADAR_ALIASES_URL` | `http://127.0.0.1:8710/internal/aliases` | |
 | `MCP_PORT` / `MCP_ALLOWED_HOSTS` | `8750` / `127.0.0.1:8750,localhost:8750` | |
 | `KB_INTERNAL_TOKEN` | (trống = tắt) | API nội bộ cho comm-radar đẩy gợi ý hồ sơ (≥ 24 ký tự, khác hai token MCP) → comm-radar `KB_SUGGEST_TOKEN` |
+| `KB_MEETING_TOKEN` | (trống = tạm dùng `KB_INTERNAL_TOKEN`) | token riêng của dịch vụ ghi âm (tinyasr-stt), chỉ gọi được `/internal/meeting-note`; ≥ 24 ký tự, khác các token khác. Đã đặt thì API đó không nhận `KB_INTERNAL_TOKEN` nữa |
 | `AUTOLINK_INTERVAL_S` / `AUTOLINK_QUIET_S` | `300` / `1800` | tự gắn mã người: mỗi 5 phút, chỉ hồ sơ chủ đã ngừng sửa 30 phút (`0` = tắt) |
 
 Sinh token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"` (mỗi token một giá trị).
@@ -132,6 +133,17 @@ Hồ sơ do agent tạo (`update_person_note`) đặt tên theo tên thường g
 
 Người được trả lời ghi là "người này"; người khác vẫn là bí danh, nháp có bí danh thì comm-radar bỏ. Tổng lịch sử + biên bản
 tối đa 8.000 ký tự, mới nhất trước.
+
+### Biên bản từ dịch vụ ghi âm
+
+`POST /internal/meeting-note` (Bearer `KB_MEETING_TOKEN`) `{"title", "day", "kind": họp | gọi | gặp, "attendees": [], "context", "content",
+"decisions", "followups", "auto_rename": true, "source_id"}` → `{"ok", "path", "version", "duplicate"}`. Chỉ `title` bắt buộc; tổng ≤ 100.000 ký
+tự (quá → 422), cả gói ≤ 256 KB (quá → 413). Không bao giờ ghi đè.
+
+- `source_id` (≤ 200 ký tự): mã cố định của một bản ghi âm. Gửi lại cùng mã → trả ghi chú đã có, `duplicate: true`, kể cả khi chủ đã sửa hay
+  đổi tên; chủ đã xoá thì ghi mới. Không gửi mã thì so nguyên nội dung, nên bản chép lại lời khác đi vẫn thành ghi chú mới. Ghi chú chỉ
+  giữ mã băm (`source` trong frontmatter).
+- Mã `NG-…` trong tiêu đề, nội dung → tên thường gọi (nội dung kèm liên kết); một người gửi cả tên lẫn bí danh chỉ ghi một lần.
 
 ### Chân dung khách
 
