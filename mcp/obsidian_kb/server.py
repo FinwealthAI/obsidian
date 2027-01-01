@@ -1158,7 +1158,7 @@ def create_app(ctx: Ctx):
         return JSONResponse({"results": out})
 
     async def meeting_note(request):
-        """Ghi biên bản họp mới vào 02-Meetings/ từ dịch vụ nội bộ (vd tinyasr-stt). Không bao giờ ghi đè."""
+        """Ghi biên bản họp mới vào 02-Meetings/ từ dịch vụ nội bộ (comm-radar, trang Ghi âm). Không bao giờ ghi đè."""
         if (bad := internal_ok(request)) is not None:
             return bad
         raw = await request.body()
