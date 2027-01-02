@@ -25,7 +25,8 @@ KEY_RE = re.compile(r"\bng-[0-9a-f]{12}\b")
 LINK_RE = re.compile(r"\[\[([^\]\|\n]+)(?:\|([^\]\n]+))?\]\]")
 EMAIL_RE = re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+", re.UNICODE)
 # (?<![\d.,]): "12.000.000.000 đồng" không thành SĐT (phần "000.000.000" đứng sau dấu chấm)
-PHONE_RE = re.compile(r"(?<![\d.,])(?:\+?84|0)(?:[\s.-]?\d){8,10}(?![\d]|[.,]\d)")
+# mã vùng trong ngoặc: "(+84) 912…", "(028) 3812…", "(028)-3812…", cùng các dạng với comm-radar (pseudonym.py) và paperless
+PHONE_RE = re.compile(r"(?<![\d.,])(?:\((?=\+?\d{1,4}\)))?(?:\+?84|0)(?:(?:[\s.\-]|\)[ \t]?(?:[.\-][ \t]?)?)?\d){8,10}(?![\d]|[.,]\d)")
 ID12_RE = re.compile(r"(?<!\d)\d{12}(?!\d)")
 ACCOUNT_RE = re.compile(r"(?i)\b(stk|số\s*tài\s*khoản|so\s*tai\s*khoan|tài\s*khoản\s*số|account\s*(?:no|number)"
                         r"|(?:số\s*|so\s*)?tk(?:\s*số|\s*so)?)"

@@ -179,6 +179,15 @@ def test_mask_more_pii_forms(m):
     assert m.mask("Họp 2 tiếng, TK 2026, giá 12.000.000 đồng") == "Họp 2 tiếng, TK 2026, giá 12.000.000 đồng"
 
 
+@pytest.mark.parametrize("text, want", [
+    ("gọi (+84) 912 345 678 nhé", "gọi NG-HUNGA nhé"), ("(+84)912345678", "NG-HUNGA"), ("(0912) 345 678", "NG-HUNGA"),
+    ("(028) 3812 3456", "[SĐT]"), ("(028)-3812 3456", "[SĐT]"), ("(028) - 38123456", "[SĐT]"), ("tổng đài (84) 28 3812 3456.", "tổng đài [SĐT]."),
+    ("giá 12.000.000.000 đồng", "giá 12.000.000.000 đồng"), ("(2026) 12 khách", "(2026) 12 khách"), ("mục (01) 250.000 đồng", "mục (01) 250.000 đồng")])
+def test_phone_with_area_code_in_parentheses(m, text, want):
+    """Cùng các dạng với comm-radar, alias-guard và paperless: sửa một bên thì sửa cả bốn."""
+    assert m.mask(text) == want
+
+
 def test_mask_unaccented_full_name_only(m):
     assert m.mask("Gặp Tran Van Hung và tran van hung") == "Gặp NG-HUNGA và NG-HUNGA"
     assert m.mask("Hung thịnh, lan toả") == "Hung thịnh, lan toả"          # một chữ không dấu: không đoán
